@@ -1,0 +1,13 @@
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Generated files
+results.xlsx
+results.tmp.xlsx
+attempt_captures/
+capturas_mss/
+captura_mss.png
+*.log
