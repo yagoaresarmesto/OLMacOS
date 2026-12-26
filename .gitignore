@@ -11,3 +11,9 @@ attempt_captures/
 capturas_mss/
 captura_mss.png
 *.log
+*.log.*
+results.sqlite3*
+results.pre-sqlite.xlsx
+results.recovered*.xlsx
+.macro.lock
+incidents/

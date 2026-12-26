@@ -1,6 +1,8 @@
 numpy
 opencv-python
 pyautogui
-mss
+mss>=10.2
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
 pytesseract
 openpyxl

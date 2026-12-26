@@ -1,23 +1,17 @@
-import pyautogui
+import signal
 
-from macro import run_macro
+from orbital.app import run_macro
 
 
 def main():
+    # Let PyCharm Stop use the same cleanup path as Ctrl+C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         run_macro()
     except KeyboardInterrupt:
         print("\nMacro stopped.", flush=True)
-    except pyautogui.FailSafeException:
-        print(
-            "\nStopped by FAILSAFE: mouse in a screen corner.",
-            flush=True,
-        )
     except Exception as exc:
-        print(
-            f"\nError: {type(exc).__name__}: {exc}",
-            flush=True,
-        )
+        print(f"\nError: {type(exc).__name__}: {exc}", flush=True)
         raise SystemExit(1)
 
 
