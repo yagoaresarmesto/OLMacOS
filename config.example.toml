@@ -1,0 +1,38 @@
+# Personal settings. On first launch the macro creates config.toml from this file.
+# Change your local copy and restart the macro. Times are in seconds.
+PRESET = ""  # Optional report label. It never switches teams in the game.
+
+# Emulator
+BACKGROUND_MODE = true
+MUMU_DEVICE_INDEX = 0
+MUMU_CLI = "/Applications/MuMuPlayer Pro.app/Contents/MacOS/mumu-cli"
+MUMU_BUNDLE_ID = "com.netease.mumu.nemux-global.emulator"
+GAME_PACKAGE = "com.kakaogames.gdtskr"
+
+# Foreground mode
+AUTO_CALIBRATE = true
+MONITOR_INDEX = 1
+PAUSE_KEY = "p"
+RETRY_KEY = "r"
+
+# Timing
+START_DELAY = 5.0
+WINDOW_CHECK_INTERVAL = 1.0
+SEARCH_INTERVAL = 0.2
+RETRY_DELAY = 0.3
+POST_RETRY_DELAY = 2.0
+MAX_KEY_ATTEMPTS = 3
+RECOVERY_COOLDOWN = 30.0
+
+# Floor selection after defeat or timeout
+ENABLE_FLOOR_RECOVERY = true
+FLOOR_RECOVERY_WINDOW = 60.0
+DIRECT_MAP_AFTER = 85  # 0 requires an explicit result banner.
+MENU_CLICK_DELAY = 1.5
+
+# Results and diagnostics
+ENABLE_ENEMY_HP_LOGGING = true
+EXPORT_INTERVAL = 600
+PERFORMANCE_LOG_INTERVAL = 600
+WATCHDOG_INTERVAL = 180
+INCIDENT_LIMIT = 4  # 0 disables local incident screenshots.

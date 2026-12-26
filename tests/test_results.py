@@ -22,7 +22,7 @@ class StorageTests(unittest.TestCase):
     def report(self, path=None):
         book = load_workbook(path or self.path, read_only=True)
         try:
-            return list(book.active.values)
+            return list(book.active.iter_rows(values_only=True, max_col=len(HEADERS)))
         finally:
             book.close()
 
@@ -41,11 +41,51 @@ class StorageTests(unittest.TestCase):
         old.close()
         store = self.logger()
         self.assertEqual(store.append(self.stamp, 14, 0, "Timeout"), 18)
-        self.assertEqual(store.db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(store.db.execute("PRAGMA user_version").fetchone()[0], 3)
         store.close()
         rows = self.report()
-        self.assertEqual(rows[1], (18, self.stamp, 0.14, "Read", "Timeout"))
-        self.assertEqual(rows[2], (17, self.stamp, None, "Unreadable", "Unknown"))
+        self.assertEqual(rows[1], (18, self.stamp, 0.14, "Read", "Timeout", None, None, store.session_start))
+        self.assertEqual(rows[2], (17, self.stamp, None, "Unreadable", "Unknown", None, None, None))
+
+    def test_v2_history_is_preserved_and_sessions_stay_separate(self):
+        old = sqlite3.connect(self.database)
+        with old:
+            old.execute("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT)")
+            old.execute("CREATE TABLE attempts (id INTEGER PRIMARY KEY, detected_at TEXT, hp INTEGER, result TEXT)")
+            old.execute("INSERT INTO attempts VALUES (23, ?, 16, 'Timeout')", (self.stamp.isoformat(),))
+            old.execute("PRAGMA user_version=2")
+        old.close()
+        first = ResultsLogger(self.database, self.path, preset="=Team A")
+        first.session_start = "2026-12-26 01:00:00"
+        self.assertEqual(first.append(self.stamp, 40, 0, "Defeat", floor=1340), 24)
+        first.append(self.stamp, None, 1, "Timeout", floor=1340)
+        first.close()
+        second = self.logger()
+        second.session_start = "2026-12-26 01:10:00"
+        second.append(self.stamp, 20, 2, "Defeat", floor=1341)
+        second.close()
+        rows = self.report()
+        self.assertEqual(rows[1], (23, self.stamp, 0.16, "Read", "Timeout", None, None, None))
+        self.assertEqual(rows[2][5:], (1341, None, second.session_start))
+        self.assertEqual(rows[3][5:], (1340, "=Team A", first.session_start))
+        book = load_workbook(self.path)
+        self.assertEqual(book.active["G4"].data_type, "s")
+        summaries = list(book["Sessions"].values)
+        book.close()
+        self.assertEqual(len(summaries), 3)
+        self.assertEqual(summaries[2], (first.session_start, self.stamp, "=Team A", 2, 1, 0.4, 0.4, 0.5))
+        self.database.unlink()
+        self.logger().close()
+        self.assertEqual(self.report(), rows)
+
+    def test_five_column_import_keeps_timeout_and_unknown_metadata(self):
+        book = Workbook()
+        book.active.title = "Attempts"
+        book.active.append(HEADERS[:5])
+        book.active.append([12, self.stamp, 0.27, "Read", "Timeout"])
+        book.save(self.path)
+        self.logger().close()
+        self.assertEqual(self.report()[1], (12, self.stamp, 0.27, "Read", "Timeout", None, None, None))
 
     def test_result_is_filterable_and_independent_of_ocr(self):
         store = self.logger()
@@ -55,11 +95,11 @@ class StorageTests(unittest.TestCase):
         store.close()
         book = load_workbook(self.path)
         self.addCleanup(book.close)
-        self.assertEqual(book.active.auto_filter.ref, "A1:E4")
+        self.assertEqual(book.active.auto_filter.ref, "A1:H4")
         self.assertEqual(book.active["E2"].fill.patternType, "solid")
         self.assertIsNone(book.active["E3"].fill.patternType)
         rows = self.report()
-        self.assertEqual([r[2:] for r in rows[1:]], [
+        self.assertEqual([r[2:5] for r in rows[1:]], [
             (0, "Read", "Timeout"), (0.32, "Read", "Defeat"), (None, "Unreadable", "Timeout")
         ])
         self.database.unlink()

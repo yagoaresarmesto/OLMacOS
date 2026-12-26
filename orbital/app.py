@@ -16,7 +16,7 @@ from config import (
     START_DELAY,
     WINDOW_CHECK_INTERVAL,
 )
-from orbital import macos
+from orbital import macos, startup
 from orbital.background import BackgroundDevice
 from orbital.battle import Scene
 from orbital.diagnostics import configure_logging
@@ -141,15 +141,19 @@ def monitor(session: Session, template) -> None:
 
 def run_macro() -> None:
     with macos.single_instance():
+        startup.prepare_workspace()
         device = BackgroundDevice() if BACKGROUND_MODE else None
         if device is None:
             macos.configure_input()
         configure_logging()
+        startup.environment()
         template = load_template()
         results = ResultsLogger() if ENABLE_ENEMY_HP_LOGGING else None
         session = Session(results, time.monotonic(), device=device)
         try:
             session.maintain(time.monotonic())
+            if results is not None and results.db is not None:
+                log.info("[OK] SQLite database ready")
             mode = (
                 f"Background mode on MuMu device {device.index}. Desktop input disabled."
                 if device is not None else "Foreground mode. Bring MuMu to the foreground."

@@ -4,15 +4,23 @@ import logging
 import shutil
 import sqlite3
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
-from config import DATABASE_FILE, EXPORT_INTERVAL, RESULTS_FILE
+from config import DATABASE_FILE, EXPORT_INTERVAL, PRESET, RESULTS_FILE
 from orbital import excel
 from orbital.battle import Result
 
 log = logging.getLogger("orbital")
-INSERT = "INSERT INTO attempts (id, detected_at, hp, result) VALUES (?, ?, ?, ?)"
-REPORT_ROWS = "SELECT id, detected_at, hp, result FROM attempts ORDER BY hp IS NULL, hp, id"
+COLUMNS = "id, detected_at, hp, result, floor, preset, session_start"
+INSERT = f"INSERT INTO attempts ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)"
+REPORT_ROWS = f"SELECT {COLUMNS} FROM attempts ORDER BY hp IS NULL, hp, id"
+SESSION_ROWS = """
+    SELECT session_start, MAX(detected_at), preset, COUNT(*), SUM(result='Timeout'),
+           MIN(hp), AVG(hp), COUNT(hp) * 100.0 / COUNT(*)
+    FROM attempts WHERE session_start IS NOT NULL
+    GROUP BY session_start, preset ORDER BY session_start DESC
+"""
 
 
 def _import_excel(db, path):
@@ -26,19 +34,23 @@ def _connect(database, report):
     db = sqlite3.connect(database, timeout=0.25)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
+        if version in (0, 1, 2):
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    """CREATE TABLE attempts (
-                    id INTEGER PRIMARY KEY,
-                    detected_at TEXT NOT NULL,
-                    hp INTEGER CHECK(hp BETWEEN 0 AND 100),
-                    result TEXT NOT NULL DEFAULT 'Unknown'
-                )"""
-                )
-                db.execute("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT)")
-                if report.exists():
+                if version == 0:
+                    db.execute("""CREATE TABLE attempts (
+                        id INTEGER PRIMARY KEY,
+                        detected_at TEXT NOT NULL,
+                        hp INTEGER CHECK(hp BETWEEN 0 AND 100)
+                    )""")
+                    db.execute("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT)")
+                if version < 2:
+                    db.execute("ALTER TABLE attempts ADD COLUMN result TEXT NOT NULL DEFAULT 'Unknown'")
+                # Keep historical rows unclassified. Never infer a floor or preset.
+                db.execute("ALTER TABLE attempts ADD COLUMN floor INTEGER")
+                db.execute("ALTER TABLE attempts ADD COLUMN preset TEXT")
+                db.execute("ALTER TABLE attempts ADD COLUMN session_start TEXT")
+                if version == 0 and report.exists():
                     db.execute("SAVEPOINT legacy")
                     try:
                         _import_excel(db, report)
@@ -53,14 +65,8 @@ def _connect(database, report):
                             report.name,
                         )
                     db.execute("RELEASE legacy")
-                db.execute("PRAGMA user_version = 2")
-        elif version == 1:
-            # A missing HP value in an old row does not establish a timeout.
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("ALTER TABLE attempts ADD COLUMN result TEXT NOT NULL DEFAULT 'Unknown'")
-                db.execute("PRAGMA user_version = 2")
-        elif version != 2:
+                db.execute("PRAGMA user_version = 3")
+        elif version != 3:
             raise ValueError(f"Unknown results database version {version}")
         return db
     except BaseException:
@@ -69,8 +75,10 @@ def _connect(database, report):
 
 
 class ResultsLogger:
-    def __init__(self, database=DATABASE_FILE, report=RESULTS_FILE):
+    def __init__(self, database=DATABASE_FILE, report=RESULTS_FILE, *, preset=PRESET):
         self.database = Path(database)
+        self.preset = preset
+        self.session_start = datetime.now().isoformat(" ", timespec="seconds")
         self.original = self.report = Path(report)
         self.db = None
         self.pending = deque(maxlen=256)
@@ -80,10 +88,12 @@ class ResultsLogger:
         self.failures = 0
         self.closed = False
 
-    def append(self, detected_at, percentage, now, result=Result.UNKNOWN):
+    def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None):
         if len(self.pending) == self.pending.maxlen:
             log.error("Database queue full. Oldest unsaved attempt will be lost.")
-        self.pending.append((None, detected_at.isoformat(), percentage, result))
+        self.pending.append((
+            None, detected_at.isoformat(), percentage, result, floor, self.preset, self.session_start
+        ))
         return self.flush(now)
 
     def flush(self, now, force=False):
@@ -123,7 +133,7 @@ class ResultsLogger:
         if self.db is None or not self.dirty or (not force and now < self.export_at):
             return
         try:
-            excel.export(self.report, self.db.execute(REPORT_ROWS))
+            excel.export(self.report, self.db.execute(REPORT_ROWS), self.db.execute(SESSION_ROWS))
         except Exception:
             self.failures += 1
             self.export_at = now + 60

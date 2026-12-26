@@ -17,3 +17,9 @@ results.pre-sqlite.xlsx
 results.recovered*.xlsx
 .macro.lock
 incidents/
+
+# Local preferences, results, diagnostics and builds
+/config.toml
+/data/
+/logs/
+/dist/

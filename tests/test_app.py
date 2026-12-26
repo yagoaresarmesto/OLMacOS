@@ -31,6 +31,8 @@ class AppTests(unittest.TestCase):
     def test_stop_during_startup_closes_store_without_opening_capture(self):
         with (
             patch("orbital.macos.single_instance", return_value=nullcontext()),
+            patch("orbital.app.startup.prepare_workspace"),
+            patch("orbital.app.startup.environment"),
             patch("orbital.macos.configure_input"),
             patch("orbital.app.configure_logging"),
             patch("orbital.app.ENABLE_ENEMY_HP_LOGGING", True),

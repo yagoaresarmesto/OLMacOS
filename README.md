@@ -4,6 +4,35 @@ A macOS macro for Orbital Lift in MuMu. It watches the player's HP, pauses
 on a confirmed 0%, checks the retry menu and waits for a new battle.
 Optional OCR records the enemy's remaining HP.
 
+## First launch
+
+Install Python 3.13, Tesseract with English data and MuMuPlayer Pro on your
+Mac. With Homebrew, run `brew install python@3.13 tesseract`. Allow screen
+recording for Terminal or PyCharm. Use the English in-game interface.
+The default Android package is `com.kakaogames.gdtskr`.
+
+1. Extract the versioned ZIP into a writable folder. Open a fight in MuMu.
+2. To check the setup before sending input, open Terminal in the folder
+   and run `zsh Orbital.command --check`. The launcher installs pinned
+   dependencies into the local `.venv` on first use or after an update.
+   The diagnostic reads the database and one game view. It never switches
+   teams, sends input, migrates history or writes a report.
+3. Double-click **Orbital.command** to start the macro. In PyCharm, run
+   **main.py** with the project interpreter. Both start the same program.
+   Stop with **Ctrl+C** in Terminal or **Stop** in PyCharm.
+
+The first normal start creates `config.toml` from `config.example.toml`.
+You can copy it yourself before the first start. Edit only `config.toml`
+and restart to apply changes. A partial file inherits all other defaults.
+For example, to label a session with the team you selected in the game,
+set `PRESET = "Team A"`. An empty label leaves the column blank.
+
+Each launch checks screen access, patterns, input mode and OCR. The
+normal connection and calibration steps check the game and window.
+During upgrades, close Excel and stop the previous macro first. Local
+settings, data and logs are ignored by Git. Keep these folders when
+replacing program files. Do not run two project copies on the same game.
+
 ## Running overnight
 
 1. Plug the Mac into power, leave the lid open and keep macOS awake and
@@ -23,7 +52,7 @@ never brings the game forward or relaunches the emulator.
 
 ## Choosing the input mode
 
-Set `BACKGROUND_MODE` in `config.py` and restart the macro to change modes.
+Set `BACKGROUND_MODE` in `config.toml` and restart the macro to change modes.
 
 - **True (default)** lets you work in another Mac app. The log shows
   **Background mode** and the selected device number. Quartz captures the
@@ -51,7 +80,7 @@ captures without starting a command for each frame.
 ## Automatic calibration
 
 Background mode always calibrates. In foreground mode enable it with
-`AUTO_CALIBRATE = True`. The macro measures the outlines and spacing
+`AUTO_CALIBRATE = true`. The macro measures the outlines and spacing
 of both HP bars to locate the game inside MuMu. Window controls and black
 margins are excluded. Starting on the map or during loading waits for the
 bars without sending input. The first fight must be started manually.
@@ -76,13 +105,13 @@ require new reference coordinates.
 
 ## Project layout
 
-Run `main.py` from PyCharm or the project root. Edit `config.py` for
-settings. Keep `patrones.npz` next to it. All paths are relative to the
+Run `main.py` from PyCharm or the project root. Keep `config.example.toml`
+and `patrones.npz` next to it. All paths are relative to the
 project, including when PyCharm uses another working directory.
 
 | Area | Files | Responsibility |
 | --- | --- | --- |
-| Startup | `main.py`, `orbital/app.py` | Signals, single instance, capture loop and shutdown |
+| Startup | `main.py`, `orbital/startup.py`, `orbital/app.py` | Checks, migration, single instance, capture loop and shutdown |
 | Attempts | `orbital/session.py` | Connect observations to actions and record each loss once |
 | Decisions | `orbital/battle.py`, `orbital/recovery.py` | Pause, retry, cooldown and verified return to the same floor |
 | Screen | `orbital/vision/calibration.py`, `capture.py`, `hud.py`, `floors.py` | Game area, coordinates, HP bars, floor labels and menu validation |
@@ -123,7 +152,7 @@ keeps the pending attempt and key limits.
 
 ## Returning after a timeout
 
-`ENABLE_FLOOR_RECOVERY = True` enables mouse clicks for re-entry. This
+`ENABLE_FLOOR_RECOVERY = true` enables re-entry after a loss. This
 feature uses Tesseract and the English Orbital Lift interface even when
 enemy HP logging is disabled. Start in combat. Starting on the map alone
 never authorizes a click.
@@ -155,11 +184,28 @@ need manual intervention. Use Ctrl+C before navigating the map manually.
 
 ## Results and diagnostics
 
-With `ENABLE_ENEMY_HP_LOGGING = True`, each attempt is committed to
-`results.sqlite3`. Excel is a generated report. The first run imports an
-existing `results.xlsx` once and keeps a copy in `results.pre-sqlite.xlsx`.
+With `ENABLE_ENEMY_HP_LOGGING = true`, each attempt is committed to
+`data/results.sqlite3`. Excel is a generated report at `data/results.xlsx`.
+The first start moves earlier results from the project root to `data/`
+under the single-instance lock. Conflicting histories are left untouched.
+The database upgrade preserves previous rows with missing details left blank.
+When only a spreadsheet exists, the macro imports it once and keeps a copy
+in `data/results.pre-sqlite.xlsx`.
 If the original cannot be imported, it is left intact and new results go
 to a separate `results.recovered.xlsx` report.
+
+**Attempts** adds the observed floor, optional preset and session start.
+Floor reporting reuses the badge already sampled during recovery tracking.
+After a loss it reuses a reading when only the background or edge
+brightness changed slightly. New lettering triggers another OCR pass.
+The floor stays blank if the badge is missing or unreadable, including
+very short attempts and runs with floor recovery disabled. These reporting
+values never select a floor or authorize input.
+
+**Sessions** lists runs with recorded attempts, newest first. It shows
+the last attempt time, preset, attempt and timeout counts, best and average
+enemy HP among readable attempts, and the share with a valid HP reading.
+Legacy attempts without a session stay on the Attempts sheet.
 
 The filterable **Result** column highlights **Timeout** in amber for an
 explicit time limit message, including **TIME OVER** below **DEFEAT**.
@@ -180,22 +226,23 @@ To start a new history, stop the macro and move **both** the database and
 the report to an archive folder. Removing only the spreadsheet will cause
 it to be regenerated from SQLite.
 
-Console and `macro.log` show session totals, attempts per hour, best HP,
+Console and `logs/macro.log` show session totals, attempts per hour, best HP,
 OCR acceptance, time since the last attempt, recoveries, errors, pending
 writes, peak memory and search latency. The first summary appears after
 30 seconds and subsequent summaries every 10 minutes. Two old log files
 are kept, around 500 KB each. During stalls or repeated key failures the
-macro keeps up to four local JPEGs of the MuMu window in `incidents/`,
+macro keeps up to four local JPEGs of the MuMu window in `logs/incidents/`,
 at most one every three minutes. Set `INCIDENT_LIMIT = 0` to disable saving
 these images. Normal attempts do not save screenshots.
 
-## Installation
+## Manual installation for PyCharm
 
 Use macOS, Python 3.13 and MuMu Player. From the project directory run
 
 ```bash
-python3 -m venv .venv
+python3.13 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py --check
 ```
 
 For enemy percentage OCR and floor recovery, install Tesseract with
@@ -206,7 +253,7 @@ Accessibility permission for desktop input. Restart the app if required.
 
 ## Tuning and tests
 
-Use `config.py` for the MuMu bundle ID, key bindings, timing, retry limits
+Use `config.toml` for the MuMu bundle ID, key bindings, timing, retry limits
 and reporting intervals. The macro reads two grayscale crops from
 `patrones.npz` once at startup. The 632 × 38 player bar confirms 0% HP.
 The 22 × 10 fragment of the percent sign helps verify enemy HP when
@@ -214,7 +261,7 @@ MuMu's FPS counter covers part of the text. No full screenshot is needed.
 Leave the patterns and reference coordinates unchanged when resizing
 MuMu. `ZERO_DIGIT_BOX` is relative to the player bar.
 To restore the original fixed coordinates, set both `BACKGROUND_MODE`
-and `AUTO_CALIBRATE` to `False` and use the original 1512 × 982 monitor
+and `AUTO_CALIBRATE` to `false` and use the original 1512 × 982 monitor
 layout on `MONITOR_INDEX`.
 
 The extra wait between searches is 0.2 seconds. Avoid very short polling
@@ -229,3 +276,14 @@ Run the tests without sending keys or writing to real results files.
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+## Builds
+
+Run `python3.13 main.py --version` for the version. See [CHANGELOG.md](CHANGELOG.md)
+for changes. From a Git checkout, `python3.13 scripts/package.py` builds
+the distribution in `dist/`. The ZIP excludes personal settings, history,
+logs, screenshots, test fixtures and the virtual environment.
+
+GitHub Actions runs the offline tests on macOS and builds a ZIP on pushes
+to `main` and pull requests. A matching version tag such as `v1.0.0`
+publishes a release after those tests pass.

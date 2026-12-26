@@ -4,6 +4,9 @@ import logging
 import time
 from datetime import datetime
 
+import cv2
+import numpy as np
+
 from config import (
     ENABLE_FLOOR_RECOVERY,
     PAUSE_KEY,
@@ -15,7 +18,7 @@ from orbital import macos
 from orbital.battle import Action, Battle, Result, Scene
 from orbital.diagnostics import Stats, diagnose
 from orbital.recovery import FloorRecovery
-from orbital.vision import hud, ocr
+from orbital.vision import floors, hud, ocr
 from orbital.vision.calibration import CalibrationPending
 from orbital.vision.capture import GameCapture, screen_position
 
@@ -36,11 +39,28 @@ class Session:
         self.last_change = now
         self.signature = None
         self.status = "Starting"
+        self._report_badge = self._report_floor = None
 
     def update_status(self, status):
         if status != self.status:
             log.info(status)
             self.status = status
+
+    def report_floor(self):
+        """Only for storage. Never use a cached number to navigate the map."""
+        recovery = self.floor_return
+        if recovery.floor is not None:
+            return recovery.floor
+        if recovery.sample is None:
+            return None
+        badge = recovery.sample[1]
+        # Ignore the dark animated background and minor brightness jitter
+        # along glyph edges. Always compare to the last OCR sample.
+        letters = np.maximum(cv2.cvtColor(badge, cv2.COLOR_BGR2GRAY), 152)
+        if self._report_floor is None or cv2.norm(letters, self._report_badge, cv2.NORM_INF) > 12:
+            self._report_floor = floors.read_badge(badge)
+            self._report_badge = letters
+        return self._report_floor
 
     def record(self, image=None, result: Result = Result.DEFEAT, *, scaled_live=False) -> None:
         """Consume the defeat once, independently of the number of key retries."""
@@ -59,16 +79,22 @@ class Session:
         self.stats.attempts += 1
         self.stats.last_attempt = time.monotonic()
         if self.results is not None:
-            number = self.results.append(self.pending_at, hp, self.stats.last_attempt, result)
+            try:
+                floor = self.report_floor()
+            except Exception as exc:
+                floor = None
+                log.warning("Floor unavailable for report: %s", exc)
+            number = self.results.append(self.pending_at, hp, self.stats.last_attempt, result, floor=floor)
             if hp is not None:
                 self.stats.reads += 1
                 if self.stats.best is None or hp < self.stats.best:
                     self.stats.best = hp
             log.info(
-                "Attempt %s | enemy HP %s | %s",
+                "Attempt %s | enemy HP %s | %s | floor %s",
                 number or "queued",
                 f"{hp}%" if hp is not None else "unreadable",
                 result,
+                floor or "-",
             )
         else:
             log.info("Attempt %d", self.stats.attempts)

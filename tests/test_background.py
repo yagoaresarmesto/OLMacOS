@@ -160,6 +160,8 @@ class BackgroundTests(unittest.TestCase):
     def test_foreground_switch_uses_existing_adapter(self):
         with (
             patch.object(app, "BACKGROUND_MODE", False),
+            patch("orbital.app.startup.prepare_workspace"),
+            patch("orbital.app.startup.environment"),
             patch.object(app, "ENABLE_ENEMY_HP_LOGGING", False),
             patch.object(app, "configure_logging"),
             patch.object(macos, "single_instance"),

@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
 from contextlib import nullcontext
 from unittest.mock import Mock, call, patch
+
+import cv2
 
 from config import WATCHDOG_INTERVAL
 from orbital import app
@@ -73,6 +76,7 @@ class SessionTests(unittest.TestCase):
 
     def test_timeout_uses_cached_image_once_even_if_retry_is_delayed(self):
         recovery = self.session.floor_return
+        recovery.floor = 1340
         image = object()
         recovery.enemy = image
         recovery.result = "Timeout"
@@ -85,8 +89,32 @@ class SessionTests(unittest.TestCase):
         self.ocr.assert_called_once_with(image, scaled_live=False)
         self.results.append.assert_called_once()
         self.assertEqual(self.results.append.call_args.args[1:], (68, 100, "Timeout"))
+        self.assertEqual(self.results.append.call_args.kwargs["floor"], 1340)
         self.assertEqual(self.session.stats.recovered, 1)
         self.assertIsNone(recovery.enemy)
+
+    def test_report_floor_ignores_flicker_and_never_arms_input(self):
+        sample = cv2.imread(str(Path(__file__).parent / "fixtures" / "battle_1340.png"))
+        sample[0, 0] = 171
+        self.session.floor_return.sample = ((0, 82), sample)
+        with patch("orbital.session.floors.read_badge", side_effect=[1340, 1341]) as read:
+            self.assertEqual(self.session.report_floor(), 1340)
+            sample[0, 0] = 174
+            self.assertEqual(self.session.report_floor(), 1340)
+            sample[10:20, 30:40] = 255 - sample[10:20, 30:40]
+            self.assertEqual(self.session.report_floor(), 1341)
+            self.assertEqual(read.call_count, 2)
+        self.assertIsNone(self.session.floor_return.floor)
+        self.session.floor_return.reset()
+        self.assertIsNone(self.session.report_floor())
+        self.press.assert_not_called()
+
+    def test_failed_floor_ocr_preserves_hp_and_retry(self):
+        with patch.object(self.session, "report_floor", side_effect=RuntimeError):
+            self.step(0, MENU)
+        self.press.assert_called_once_with("r")
+        self.assertEqual(self.results.append.call_args.args[1], 68)
+        self.assertIsNone(self.results.append.call_args.kwargs["floor"])
 
     def test_timeout_without_a_fresh_image_still_records_reason(self):
         recovery = self.session.floor_return
