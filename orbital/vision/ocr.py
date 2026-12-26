@@ -14,6 +14,9 @@ from orbital.vision.patterns import load_patterns
 
 log = logging.getLogger("orbital")
 
+HP_SCALE = 4
+DIGITS_WIDTH = 40  # Reference pixels before the percent sign.
+
 
 @cache
 def configure_ocr():
@@ -65,19 +68,39 @@ def _fps_over_percent(image, gray):
     return cv2.minMaxLoc(scores)[1] >= 0.80
 
 
+def _two_separate_digits(binary):
+    """Require two distinct, digit-height ink shapes before the percent sign."""
+    ink = cv2.bitwise_not(binary[:, :DIGITS_WIDTH * HP_SCALE])
+    count, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    if count != 3:  # background and two digits
+        return False
+    left, right = sorted(stats[1:], key=lambda box: box[cv2.CC_STAT_LEFT])
+    return (
+        min(left[cv2.CC_STAT_HEIGHT], right[cv2.CC_STAT_HEIGHT]) >= binary.shape[0] // 2
+        and left[cv2.CC_STAT_LEFT] + left[cv2.CC_STAT_WIDTH] < right[cv2.CC_STAT_LEFT]
+    )
+
+
+def _hp_text(engine, pixels, psm):
+    prepared = cv2.copyMakeBorder(pixels, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
+    return engine.image_to_string(
+        prepared, config=f"--psm {psm} -c tessedit_char_whitelist=0123456789%", timeout=2
+    ).strip()
+
+
 def read_enemy_percentage(image, *, scaled_live=False):
     pytesseract = configure_ocr()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     digits_only = _fps_over_percent(image, gray)
     if digits_only:
         # Suppress the red HP fill next to narrow white digits.
-        gray = image[:, :40, 1]
+        gray = image[:, :DIGITS_WIDTH, 1]
 
     enlarged = cv2.resize(
         gray,
         None,
-        fx=4,
-        fy=4,
+        fx=HP_SCALE,
+        fy=HP_SCALE,
         interpolation=cv2.INTER_CUBIC,
     )
 
@@ -93,49 +116,35 @@ def read_enemy_percentage(image, *, scaled_live=False):
         cv2.THRESH_BINARY_INV | (0 if scaled_live else cv2.THRESH_OTSU),
     )
 
-    readings = []
-    raw_outputs = []
+    pattern = r"(\d{1,3})" if digits_only else r"(\d{1,3})\s*%"
+    try:
+        gray_text = _hp_text(pytesseract, grayscale_version, 7)
+        binary_text = _hp_text(pytesseract, threshold_version, 7)
+        first = re.fullmatch(pattern, gray_text)
+        second = re.fullmatch(pattern, binary_text)
+        if first and second:
+            value = int(first[1])
+            other = int(second[1])
+            if value == other and value <= 100:
+                return value
 
-    for version in (grayscale_version, threshold_version):
-        prepared = cv2.copyMakeBorder(
-            version,
-            15,
-            15,
-            15,
-            15,
-            cv2.BORDER_CONSTANT,
-            value=255,
-        )
+            # Line segmentation can split the 7 in 72% into 71. Retry the
+            # original binary image as a single word only on impossible HP.
+            # Never repair a string or resolve two plausible values by vote.
+            if (
+                not digits_only
+                and len(first[1]) == 2 and value >= 10
+                and other > 100
+                and second[1][0] == first[1][0] and second[1][-1] == first[1][-1]
+                and _two_separate_digits(threshold_version)
+            ):
+                word = _hp_text(pytesseract, threshold_version, 8)
+                if re.fullmatch(rf"{value}\s*%", word):
+                    log.info("Enemy HP confirmed by single-word OCR: %s -> %s", binary_text, word)
+                    return value
+    except RuntimeError as exc:
+        log.warning("Enemy HP OCR failed: %s", exc)
+        return None
 
-        try:
-            text = pytesseract.image_to_string(
-                prepared,
-                config=(
-                    "--psm 7 "
-                    "-c tessedit_char_whitelist=0123456789%"
-                ),
-                timeout=2,
-            ).strip()
-        except RuntimeError as exc:
-            log.warning("Enemy HP OCR failed: %s", exc)
-            return None
-
-        raw_outputs.append(text)
-        match = re.fullmatch(r"(\d{1,3})" if digits_only else r"(\d{1,3})\s*%", text)
-
-        if match is None:
-            readings.append(None)
-            continue
-
-        percentage = int(match.group(1))
-        readings.append(
-            percentage if 0 <= percentage <= 100 else None
-        )
-
-    first, second = readings
-
-    if first is not None and first == second:
-        return first
-
-    log.warning("Enemy HP reading rejected: grayscale=%r, threshold=%r", *raw_outputs)
+    log.warning("Enemy HP reading rejected: grayscale=%r, threshold=%r", gray_text, binary_text)
     return None

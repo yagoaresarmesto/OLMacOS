@@ -167,11 +167,18 @@ It clicks **Confirm** only after that step and leaves the formation unchanged.
 Two live HP frames confirm the next fight.
 
 On a timeout the game hides both HP bars. The macro keeps the latest
-visible enemy percentage as a small image in memory. It runs the usual
-two-pass OCR only after a loss, using a crop at most one second old when
+visible enemy percentage as a small image in memory. It runs percentage
+OCR only after a loss, using a crop at most one second old when
 the bars disappeared. This records the last visible value, which may
-miss damage after the last sample. Missing or conflicting readings leave
-the percentage blank. Ordinary 0% retries still use the paused image.
+miss damage after the last sample. Ordinary 0% retries use the paused image.
+
+The grayscale and binary readings must agree. Occasionally Tesseract splits
+a digit in the binary image and returns impossible HP such as 712% for 72%.
+If only the middle digit is extra and the crop has two distinct digit shapes,
+the reader checks the same binary pixels once more in single-word mode.
+It accepts the result only if this confirms the complete grayscale percentage.
+Two different valid values still leave the cell blank. This check is disabled
+when the FPS counter obscures the percent sign.
 
 If the banner was missed, a second route requires at least 85 seconds
 of observed combat at the default speed and the same unfinished floor
@@ -268,9 +275,9 @@ The extra wait between searches is 0.2 seconds. Avoid very short polling
 intervals when recording with OBS. Earlier tests at 0.01 seconds coincided
 with OBS freezes on the development Mac.
 
-The six small images in `tests/fixtures/` are only used by the offline
+The small images in `tests/fixtures/` are only used by the offline
 tests. They cover floor numbers, defeat and timeout messages, the final
-enemy HP bar and a percentage partially covered by the FPS counter.
+enemy HP bar, a dimmed 72% example and a percentage covered by the FPS counter.
 Run the tests without sending keys or writing to real results files.
 
 ```bash

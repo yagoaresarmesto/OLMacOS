@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Verify an extra digit in out-of-range enemy HP with a single-word OCR pass
+  on the same binary crop. Conflicting valid percentages still stay blank.
+
 ## 1.0.0
 
 - Store local settings in `config.toml` and keep technical reference coordinates in code.
