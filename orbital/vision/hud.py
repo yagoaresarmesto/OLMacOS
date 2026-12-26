@@ -12,12 +12,12 @@ from config import (
     CONF_ZERO,
     ENEMY_PERCENT_BOX,
     PAUSE_BUTTONS_BOX,
-    REFERENCE_IMAGE,
     REFERENCE_SIZE,
     ZERO_DIGIT_BOX,
 )
 from orbital.battle import Scene
 from orbital.vision.capture import capture_position, check_monitor, grab_box
+from orbital.vision.patterns import load_patterns
 
 
 class BarMatch(NamedTuple):
@@ -36,25 +36,7 @@ PLAYER_WIDTH = BAR_BOX[2] - BAR_BOX[0] + 2 * BAR_SEARCH_MARGIN
 
 
 def load_template():
-    image = cv2.imdecode(
-        np.frombuffer(REFERENCE_IMAGE.read_bytes(), dtype=np.uint8),
-        cv2.IMREAD_GRAYSCALE,
-    )
-
-    if image is None:
-        raise ValueError(f"Could not read {REFERENCE_IMAGE.name}")
-
-    height, width = image.shape
-
-    if (width, height) != REFERENCE_SIZE:
-        raise ValueError(
-            f"{REFERENCE_IMAGE.name} must be "
-            f"{REFERENCE_SIZE[0]}x{REFERENCE_SIZE[1]}, "
-            f"but its size is {width}x{height}."
-        )
-
-    left, top, right, bottom = BAR_BOX
-    return image[top:bottom, left:right].copy()
+    return load_patterns().player
 
 
 def get_capture_region(sct, include_enemy=True):

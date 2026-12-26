@@ -4,12 +4,12 @@ __pycache__/
 *.py[cod]
 .DS_Store
 
+# Keep the old full-screen capture out of future commits.
+/reference.png
+
 # Generated files
 results.xlsx
 results.tmp.xlsx
-attempt_captures/
-capturas_mss/
-captura_mss.png
 *.log
 *.log.*
 results.sqlite3*

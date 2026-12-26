@@ -6,9 +6,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-import cv2
-
-from config import GAME_PACKAGE, REFERENCE_IMAGE
+from config import GAME_PACKAGE
 from orbital import app, macos
 from orbital.background import BackgroundDevice
 from orbital.battle import Action, Scene
@@ -16,6 +14,7 @@ from orbital.session import Session
 from orbital.vision.calibration import CalibrationPending, Rect
 from orbital.vision.floors import TARGET
 from orbital.vision.hud import BarMatch, Observation, get_capture_region, load_template, observe
+from tests.hud_frame import empty_battle_frame
 
 
 class BackgroundTests(unittest.TestCase):
@@ -54,7 +53,7 @@ class BackgroundTests(unittest.TestCase):
 
     def test_idle_frames_only_grab_the_strip_from_the_bound_window(self):
         self.device.connect()
-        frame = cv2.cvtColor(cv2.imread(str(REFERENCE_IMAGE)), cv2.COLOR_BGR2BGRA)
+        frame = empty_battle_frame()
 
         def pixels(window, region=None):
             self.assertEqual(window, self.window)
@@ -83,7 +82,7 @@ class BackgroundTests(unittest.TestCase):
         with (
             patch.object(macos, "active_pid") as active,
             patch.object(app, "MSS") as desktop,
-            patch.object(macos, "game_window", return_value=cv2.imread(str(REFERENCE_IMAGE))),
+            patch.object(macos, "game_window", return_value=empty_battle_frame()[:, :, :3]),
             patch.object(app, "observe", side_effect=[
                 Observation(Scene.EMPTY, zero), Observation(Scene.PAUSED_EMPTY, zero),
                 Observation(Scene.BATTLE), Observation(Scene.BATTLE), KeyboardInterrupt,

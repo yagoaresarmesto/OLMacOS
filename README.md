@@ -77,7 +77,7 @@ require new reference coordinates.
 ## Project layout
 
 Run `main.py` from PyCharm or the project root. Edit `config.py` for
-settings. Keep `reference.png` next to it. All paths are relative to the
+settings. Keep `patrones.npz` next to it. All paths are relative to the
 project, including when PyCharm uses another working directory.
 
 | Area | Files | Responsibility |
@@ -86,6 +86,7 @@ project, including when PyCharm uses another working directory.
 | Attempts | `orbital/session.py` | Connect observations to actions and record each loss once |
 | Decisions | `orbital/battle.py`, `orbital/recovery.py` | Pause, retry, cooldown and verified return to the same floor |
 | Screen | `orbital/vision/calibration.py`, `capture.py`, `hud.py`, `floors.py` | Game area, coordinates, HP bars, floor labels and menu validation |
+| Patterns | `orbital/vision/patterns.py`, `patrones.npz` | Load and validate the player bar and percent sign |
 | OCR | `orbital/vision/ocr.py` | Tesseract setup and preprocessing |
 | macOS | `orbital/macos.py` | Process focus, lock, input and window capture |
 | Background | `orbital/background.py` | MuMu instance selection, window crops and Android taps |
@@ -206,8 +207,12 @@ Accessibility permission for desktop input. Restart the app if required.
 ## Tuning and tests
 
 Use `config.py` for the MuMu bundle ID, key bindings, timing, retry limits
-and reporting intervals. Keep `reference.png` and the reference boxes
-unchanged when resizing MuMu. `ZERO_DIGIT_BOX` is relative to the player bar.
+and reporting intervals. The macro reads two grayscale crops from
+`patrones.npz` once at startup. The 632 × 38 player bar confirms 0% HP.
+The 22 × 10 fragment of the percent sign helps verify enemy HP when
+MuMu's FPS counter covers part of the text. No full screenshot is needed.
+Leave the patterns and reference coordinates unchanged when resizing
+MuMu. `ZERO_DIGIT_BOX` is relative to the player bar.
 To restore the original fixed coordinates, set both `BACKGROUND_MODE`
 and `AUTO_CALIBRATE` to `False` and use the original 1512 × 982 monitor
 layout on `MONITOR_INDEX`.
@@ -216,7 +221,10 @@ The extra wait between searches is 0.2 seconds. Avoid very short polling
 intervals when recording with OBS. Earlier tests at 0.01 seconds coincided
 with OBS freezes on the development Mac.
 
-Run the offline tests without sending keys or writing to real results files.
+The six small images in `tests/fixtures/` are only used by the offline
+tests. They cover floor numbers, defeat and timeout messages, the final
+enemy HP bar and a percentage partially covered by the FPS counter.
+Run the tests without sending keys or writing to real results files.
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v

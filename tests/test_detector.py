@@ -1,13 +1,15 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-import cv2
 import numpy as np
 
 from config import (
     BAR_BOX,
     BAR_SEARCH_MARGIN,
     ENEMY_PERCENT_BOX,
-    REFERENCE_IMAGE,
+    PATTERNS,
     REFERENCE_SIZE,
     ZERO_DIGIT_BOX,
 )
@@ -19,17 +21,51 @@ from orbital.vision.hud import (
     load_template,
     observe,
 )
+from orbital.vision.patterns import load_patterns
+from tests.hud_frame import empty_battle_frame
+
+
+class PatternTests(unittest.TestCase):
+    def test_only_the_two_grayscale_crops_are_shipped(self):
+        with np.load(PATTERNS, allow_pickle=False) as archive:
+            self.assertCountEqual(archive.files, ["player", "percent"])
+            self.assertEqual(archive["player"].shape, (38, 632))
+            self.assertEqual(archive["percent"].shape, (10, 22))
+
+    def test_crops_are_read_once_and_shared_read_only(self):
+        load_patterns.cache_clear()
+        with patch("numpy.load", wraps=np.load) as read:
+            player = load_template()
+            patterns = load_patterns()
+            self.assertIs(player, patterns.player)
+            self.assertFalse(player.flags.writeable)
+            self.assertFalse(patterns.percent.flags.writeable)
+            read.assert_called_once_with(PATTERNS, allow_pickle=False)
+
+    def test_incomplete_or_invalid_archive_is_rejected_at_startup(self):
+        player, percent = load_patterns()
+        load_patterns.cache_clear()
+        self.addCleanup(load_patterns.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "patrones.npz"
+            with patch("orbital.vision.patterns.PATTERNS", path):
+                for data in (
+                    {"player": player},
+                    {"player": player[:-1], "percent": percent},
+                    {"player": player, "percent": percent.astype(np.float32)},
+                ):
+                    np.savez(path, **data)
+                    with self.assertRaisesRegex(ValueError, "patrones.npz"):
+                        load_template()
 
 
 class Screen:
-    """Replay the reference at a different position on a second display."""
+    """Replay the HUD at a different position on a second display."""
 
     def __init__(self, dx=0, dy=0):
         width, height = REFERENCE_SIZE
         self.monitors = [None, dict(left=-width, top=20, width=width, height=height)]
-        image = cv2.imread(str(REFERENCE_IMAGE))
-        self.image = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
-        self.image = np.roll(self.image, (dy, dx), axis=(0, 1))
+        self.image = np.roll(empty_battle_frame(), (dy, dx), axis=(0, 1))
 
     def grab(self, region):
         x = region["left"] - self.monitors[1]["left"]

@@ -37,7 +37,7 @@ INCIDENT_LIMIT = 4  # Set to 0 to disable local diagnostic screenshots.
 
 # Paths are anchored to the project even when launched from another directory.
 PROJECT_DIR = Path(__file__).resolve().parent
-REFERENCE_IMAGE = PROJECT_DIR / "reference.png"
+PATTERNS = PROJECT_DIR / "patrones.npz"
 RESULTS_FILE = PROJECT_DIR / "results.xlsx"
 DATABASE_FILE = PROJECT_DIR / "results.sqlite3"
 LOG_FILE = PROJECT_DIR / "macro.log"
@@ -45,7 +45,7 @@ INCIDENT_DIR = PROJECT_DIR / "incidents"
 
 # Calibration at the original monitor scale. Boxes are (left, top, right, bottom).
 REFERENCE_SIZE = (1512, 982)
-GAME_BOX = (0, 81, 1512, 931)  # Game inside reference.png, excluding black bars.
+GAME_BOX = (0, 81, 1512, 931)  # Game within the original monitor layout, excluding black bars.
 BAR_BOX = (28, 110, 660, 148)
 BAR_SEARCH_MARGIN = 8
 ZERO_DIGIT_BOX = (8, 5, 31, 31)  # Relative to the top left of BAR_BOX.

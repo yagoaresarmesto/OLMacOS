@@ -1,4 +1,4 @@
-"""Calibrate and replay real reference pixels. No input is sent to MuMu."""
+"""Test calibration from HUD crops without sending input to MuMu."""
 
 import unittest
 from contextlib import nullcontext
@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from config import GAME_BOX, REFERENCE_IMAGE
+from config import ENEMY_PERCENT_BOX, GAME_BOX
 from orbital import app, macos
 from orbital.battle import Scene
 from orbital.session import Session
@@ -15,6 +15,7 @@ from orbital.vision import ocr
 from orbital.vision.calibration import CalibrationPending, Rect, locate
 from orbital.vision.capture import GameCapture, on_display, screen_position
 from orbital.vision.hud import Observation, get_capture_region, load_template, observe
+from tests.hud_frame import empty_battle_frame
 
 
 class Screen:
@@ -42,7 +43,7 @@ class CalibrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.template = load_template()
         x, y, right, bottom = GAME_BOX
-        cls.game = cv2.cvtColor(cv2.imread(str(REFERENCE_IMAGE))[y:bottom, x:right], cv2.COLOR_BGR2BGRA)
+        cls.game = empty_battle_frame()[y:bottom, x:right].copy()
 
     def test_native_capture_keeps_original_pixels_and_one_grab(self):
         src = Screen(self.game, 1512, top=43)
@@ -106,13 +107,13 @@ class CalibrationTests(unittest.TestCase):
                 self.assertIsNone(locate(src.image, src.rect))
 
     def test_fps_over_percent_still_requires_suffix_and_two_equal_readings(self):
-        left, top, right, bottom = ocr.ENEMY_PERCENT_BOX
-        image = cv2.imread(str(REFERENCE_IMAGE))[top:bottom, left:right].copy()
+        left, top, right, bottom = ENEMY_PERCENT_BOX
+        image = empty_battle_frame()[top:bottom, left:right, :3].copy()
         image[:9, 52:] = (255, 224, 135)
         with patch.object(ocr, "configure_ocr") as get_ocr:
             read = get_ocr.return_value.image_to_string
-            read.side_effect = ["77", "77", "77", "71", "77", "77"]
-            self.assertEqual(ocr.read_enemy_percentage(image), 77)
+            read.side_effect = ["15", "15", "15", "11", "15", "15"]
+            self.assertEqual(ocr.read_enemy_percentage(image), 15)
             with self.assertLogs("orbital", level="WARNING"):
                 self.assertIsNone(ocr.read_enemy_percentage(image))
                 image[10:, 40:] = 0
