@@ -71,6 +71,23 @@ def pause_menu_visible(sct, offset=(0, 0)):
     )
 
 
+def _vertical_match(frame, template, response, x, y):
+    """Refine the outline alignment between rows without moving the capture."""
+    if not 0 < y < response.shape[0] - 1:
+        return 0.0
+    above, peak, below = map(float, response[y - 1 : y + 2, x])
+    curvature = (peak - above) + (peak - below)
+    if curvature <= 0:
+        return 0.0
+    # A parabola through the local maximum and its two neighbors gives
+    # a vertical correction of at most half a reference pixel.
+    dy = (below - above) / (2 * curvature)
+    height, width = template.shape
+    center = (x + (width - 1) / 2, y + (height - 1) / 2 + dy)
+    aligned = cv2.getRectSubPix(frame, (width, height), center)
+    return float(cv2.matchTemplate(aligned, template, cv2.TM_CCOEFF_NORMED)[0, 0])
+
+
 def _match_empty(frame, template, threshold=CONF_HP, *, scaled=False):
     expected = tuple(size + 2 * BAR_SEARCH_MARGIN for size in template.shape)
     if frame.shape != expected:
@@ -105,6 +122,10 @@ def _match_empty(frame, template, threshold=CONF_HP, *, scaled=False):
         blurred = cv2.GaussianBlur(bar, (0, 0), 1.8, borderType=cv2.BORDER_REPLICATE)
         reference = cv2.GaussianBlur(template, (0, 0), 1.8, borderType=cv2.BORDER_REPLICATE)
         score = float(cv2.matchTemplate(blurred, reference, cv2.TM_CCOEFF_NORMED)[0, 0])
+        if score < threshold and scaled:
+            # At 2560 x 1440 an empty bar can fall between two reference
+            # rows. The raw zero and the empty interior already passed.
+            score = _vertical_match(frame, template, result, x, y)
         if score < threshold:
             return None
 

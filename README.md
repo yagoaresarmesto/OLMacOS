@@ -99,7 +99,10 @@ start the fight manually so the macro can find the bars again.
 During battle only the required crops are sampled. A 1512 × 850 game area
 uses the original pixels directly. Other sizes rescale the crops. Targets
 map to Android coordinates in background mode and desktop coordinates in
-foreground mode. Small text may be harder to read in smaller windows.
+foreground mode. On scaled displays an empty bar can fall between pixel
+rows. After verifying the zero and empty interior, the detector can refine
+vertical alignment by up to half a pixel within the same capture. It keeps
+the original match threshold. Small text may be harder to read in smaller windows.
 A different aspect ratio or a redesigned HUD may
 require new reference coordinates.
 

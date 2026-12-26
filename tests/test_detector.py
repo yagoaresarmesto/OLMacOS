@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from config import (
@@ -76,6 +77,33 @@ class Screen:
 class DetectorTests(unittest.TestCase):
     def detect(self, screen):
         return find_empty_bar(screen, get_capture_region(screen), load_template())
+
+    def test_real_2560_bar_between_rows_requires_scaled_capture(self):
+        screen = Screen()
+        region = get_capture_region(screen, include_enemy=False)
+        gray = cv2.imread(str(Path(__file__).parent / "fixtures" / "empty_2560.png"), cv2.IMREAD_GRAYSCALE)
+        screen.grab(region)[:, :, :3] = gray[:, :, None]
+        template = load_template()
+        self.assertIsNone(self.detect(screen))
+        screen.scaled = True
+        view = observe(screen, region, template)
+        self.assertEqual(view.scene, Scene.EMPTY)
+        self.assertEqual(view.match.offset, (0, -1))
+        self.assertGreaterEqual(view.match.score, 0.97)
+
+        # A dimmed empty bar alone must never authorize Retry.
+        screen.grab(region)[:, :, :3] //= 2
+        self.assertEqual(observe(screen, region, template, after_defeat=True).scene, Scene.UNKNOWN)
+
+    def test_real_2560_outline_cannot_bypass_zero_or_interior_checks(self):
+        screen = Screen()
+        screen.scaled = True
+        strip = screen.grab(get_capture_region(screen, include_enemy=False))
+        gray = cv2.imread(str(Path(__file__).parent / "fixtures" / "empty_2560.png"), cv2.IMREAD_GRAYSCALE)
+        for box in (np.s_[12:38, 16:39], np.s_[20:27, 98:103]):
+            strip[:, :, :3] = gray[:, :, None]
+            strip[box] = (45, 230, 160, 255)
+            self.assertIsNone(self.detect(screen))
 
     def test_alignment_moves_both_bars(self):
         left, top, right, bottom = ENEMY_PERCENT_BOX
