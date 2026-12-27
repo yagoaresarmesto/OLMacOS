@@ -31,22 +31,28 @@ class Observation(NamedTuple):
     signature: bytes = b""
     enemy: np.ndarray | None = None
     enemy_bar: np.ndarray | None = None
+    timer: np.ndarray | None = None
 
 
 PLAYER_WIDTH = BAR_BOX[2] - BAR_BOX[0] + 2 * BAR_SEARCH_MARGIN
+STRIP_WIDTH = REFERENCE_SIZE[0] - 2 * (BAR_BOX[0] - BAR_SEARCH_MARGIN)
+TIMER_LEFT = STRIP_WIDTH // 2 - 50
+TIMER_RIGHT = TIMER_LEFT + 100
 
 
 def load_template():
     return load_patterns().player
 
 
-def get_capture_region(sct, include_enemy=True):
+def get_capture_region(sct, include_enemy=True, *, include_timer=False):
     check_monitor(sct)
     left, top, right, bottom = BAR_BOX
     margin = BAR_SEARCH_MARGIN
     if include_enemy:
         # Capture both bars in one MSS call.
         right = REFERENCE_SIZE[0] - left
+    elif include_timer:
+        right = REFERENCE_SIZE[0] // 2 + 50 - margin
     x, y = capture_position(sct, left - margin, top - margin)
     return {
         "left": x,
@@ -151,7 +157,7 @@ def find_empty_bar(sct, region, template) -> BarMatch | None:
 
 def live_enemy(strip, scaled=False):
     """Keep only the percentage from a bright, aligned enemy bar, without OCR."""
-    if strip.shape[1] <= PLAYER_WIDTH:
+    if strip.shape[1] < STRIP_WIDTH:
         return None
     margin = BAR_SEARCH_MARGIN
     height = BAR_BOX[3] - BAR_BOX[1]
@@ -191,6 +197,7 @@ def observe(sct, region, template, after_defeat=False, *, debug_hp=False) -> Obs
     # A dimmed, resampled HUD can lose contrast. Only allow the wider
     # tolerance after a confirmed defeat, with a zero AND all three buttons.
     signature = gray[::7, ::24].tobytes()
+    timer = strip[:, TIMER_LEFT:TIMER_RIGHT, :3] if strip.shape[1] >= TIMER_RIGHT else None
     scaled = getattr(sct, "scaled", False)
     threshold = min(0.92, CONF_HP) if after_defeat else CONF_HP
     match = _match_empty(gray, template, threshold, scaled=scaled)
@@ -201,13 +208,13 @@ def observe(sct, region, template, after_defeat=False, *, debug_hp=False) -> Obs
         bar = None
         if debug_hp and enemy is not None:
             bar = cv2.cvtColor(strip[:, -PLAYER_WIDTH:], cv2.COLOR_BGRA2BGR)
-        return Observation(scene, signature=signature, enemy=enemy, enemy_bar=bar)
+        return Observation(scene, signature=signature, enemy=enemy, enemy_bar=bar, timer=timer)
 
     y = BAR_SEARCH_MARGIN + match.offset[1]
     if gray[y + 1, 90:-90:12].mean() > 175:
         if match.score >= CONF_HP:
-            return Observation(Scene.EMPTY, match, signature)
+            return Observation(Scene.EMPTY, match, signature, timer=timer)
         return Observation(Scene.UNKNOWN, signature=signature)
     if pause_menu_visible(sct, match.offset):
-        return Observation(Scene.PAUSED_EMPTY, match, signature)
+        return Observation(Scene.PAUSED_EMPTY, match, signature, timer=timer)
     return Observation(Scene.UNKNOWN, signature=signature)

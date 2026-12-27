@@ -18,7 +18,7 @@ from orbital import macos
 from orbital.battle import Action, Battle, Result, Scene
 from orbital.diagnostics import HPDebug, Stats, diagnose
 from orbital.recovery import FloorRecovery
-from orbital.vision import floors, hud, ocr
+from orbital.vision import floors, hud, ocr, timer
 from orbital.vision.calibration import CalibrationPending
 from orbital.vision.capture import GameCapture, screen_position
 
@@ -30,10 +30,14 @@ class Session:
         self.results = results
         self.debug_hp = debug_hp and results is not None
         self.device = device
+        self.tracker = None
+        self._tracked_scene = None
+        self._tracker_failed = False
         self.stats = Stats(now)
         self.battle = Battle()
         self.floor_return = FloorRecovery()
         self.pending_at = None
+        self.pending_timer = None
         self.next_report = now + 30
         self.next_watchdog = now + WATCHDOG_INTERVAL
         self.next_diagnostic = now
@@ -41,6 +45,16 @@ class Session:
         self.signature = None
         self.status = "Starting"
         self._report_badge = self._report_floor = None
+
+    def track(self, kind, **fields):
+        """A diagnostic failure must never cancel an action or a result."""
+        if self.tracker is None or self._tracker_failed:
+            return
+        try:
+            self.tracker.emit(kind, **fields)
+        except Exception as exc:
+            self._tracker_failed = True
+            log.warning("Bug tracker events disabled (%s). Macro continues.", type(exc).__name__)
 
     def update_status(self, status):
         if status != self.status:
@@ -63,7 +77,8 @@ class Session:
             self._report_badge = letters
         return self._report_floor
 
-    def record(self, image=None, result: Result = Result.DEFEAT, *, scaled_live=False, bar=None) -> None:
+    def record(self, image=None, result: Result = Result.DEFEAT, *, scaled_live=False, bar=None,
+               fallback_timer=None) -> None:
         """Consume the defeat once, independently of the number of key retries."""
         if self.pending_at is None:
             return
@@ -79,7 +94,17 @@ class Session:
 
         self.stats.attempts += 1
         self.stats.last_attempt = time.monotonic()
+        number = seconds = floor = None
         if self.results is not None:
+            try:
+                if result == Result.TIMEOUT:
+                    seconds = 0
+                else:
+                    seconds = timer.read_seconds(self.pending_timer)
+                    if seconds is None and fallback_timer is not None:
+                        seconds = timer.read_seconds(fallback_timer)
+            except Exception as exc:
+                log.warning("Stage timer unavailable: %s", exc)
             try:
                 floor = self.report_floor()
             except Exception as exc:
@@ -87,22 +112,29 @@ class Session:
                 log.warning("Floor unavailable for report: %s", exc)
             debug = HPDebug(image, bar) if self.debug_hp else None
             number = self.results.append(
-                self.pending_at, hp, self.stats.last_attempt, result, floor=floor, debug=debug
+                self.pending_at, hp, self.stats.last_attempt, result, floor=floor, debug=debug,
+                remaining_seconds=seconds,
             )
             if hp is not None:
                 self.stats.reads += 1
                 if self.stats.best is None or hp < self.stats.best:
                     self.stats.best = hp
             log.info(
-                "Attempt %s | enemy HP %s | %s | floor %s",
+                "Attempt %s | enemy HP %s | %s | floor %s | time left %s",
                 number or "queued",
                 f"{hp}%" if hp is not None else "unreadable",
                 result,
                 floor or "-",
+                f"{seconds}s" if seconds is not None else "-",
             )
         else:
             log.info("Attempt %d", self.stats.attempts)
+        if self.tracker is not None:
+            self.track("attempt_end", result=str(result), result_id=number, enemy_hp=hp,
+                       floor=floor or self.floor_return.floor, remaining_seconds=seconds,
+                       retry_count=self.battle.retries)
         self.pending_at = None
+        self.pending_timer = None
 
     def incident(self, pid, now):
         if now >= self.next_diagnostic:
@@ -111,18 +143,27 @@ class Session:
 
     def reset_observations(self):
         """Keep pending results and key limits, discard stale screen evidence."""
+        if self.tracker is not None and self._tracked_scene is not None:
+            self.track("capture_reset")
+            self._tracked_scene = None
         self.battle.live_frames = 0
         self.floor_return.reset()
 
     def handle(self, sct, pid: int, view: hud.Observation, now: float) -> bool:
         """Handle one observation. True asks the monitor to refresh capture."""
+        if self.tracker is not None and self._tracked_scene != view.scene:
+            self._tracked_scene = view.scene
+            self.track("scene", scene=view.scene.name)
         if view.signature != self.signature:
             self.signature = view.signature
             self.last_change = now
         if view.match and not self.battle.defeated:
             self.pending_at = datetime.now()
+            # Keep the first 0% frame even if pause or retry takes several tries.
+            self.pending_timer = view.timer.copy() if view.timer is not None else None
             self.next_watchdog = now + WATCHDOG_INTERVAL
             log.info("0%% HP detected (match %.4f, offset %s)", *view.match)
+            self.track("player_zero_hp")
 
         action = self.battle.observe(view.scene, now)
         if action == Action.RESUMED:
@@ -132,8 +173,10 @@ class Session:
                 self.stats.recovered += 1
                 self.battle.recovering = False
             self.update_status("New battle verified")
+            self.track("battle_verified")
             self.next_watchdog = now + WATCHDOG_INTERVAL
         elif action == Action.COOLDOWN:
+            self.track("cooldown")
             self.stats.errors += 1
             log.warning("Key limit reached. Cooling down before another verified attempt.")
             self.incident(pid, now)
@@ -142,6 +185,7 @@ class Session:
         elif ENABLE_FLOOR_RECOVERY and view.scene in (Scene.BATTLE, Scene.UNKNOWN):
             self.check_floor(sct, pid, view, now)
         if now >= self.next_watchdog:
+            self.track("watchdog")
             self.next_watchdog = now + WATCHDOG_INTERVAL
             log.warning(
                 "No progress for %ds. Scene: %s. HP area unchanged for %.0fs. "
@@ -156,6 +200,9 @@ class Session:
 
     def check_floor(self, sct, pid, view, now):
         def click(x, y):
+            if self.tracker is not None:
+                self.track("menu_requested", step=self.floor_return.step.name,
+                           floor=self.floor_return.floor)
             if self.device is not None:
                 return self.device.click(x, y)
             if isinstance(sct, GameCapture):
@@ -166,7 +213,9 @@ class Session:
             return False
 
         try:
-            lost = self.floor_return.tick(sct, view.scene, now, click, view.enemy, enemy_bar=view.enemy_bar)
+            lost = self.floor_return.tick(
+                sct, view.scene, now, click, view.enemy, enemy_bar=view.enemy_bar, timer=view.timer,
+            )
         except (macos.FailSafeException, CalibrationPending):
             raise
         except Exception as exc:
@@ -174,7 +223,13 @@ class Session:
             self.floor_return.due = now + 2
             log.warning("Floor recovery check failed: %s", exc)
             return
+        if self.tracker is not None and self.floor_return.victory_seen:
+            self.floor_return.victory_seen = False
+            self.track("attempt_end", result="Victory", result_id=None, floor=None)
         if lost:
+            if self.tracker is not None:
+                self.track("loss_verified", floor=self.floor_return.floor,
+                           result=str(self.floor_return.result))
             # Read the last visible enemy percentage only once, after the loss.
             # A previously logged pause/retry has already consumed pending_at.
             if not self.battle.defeated:
@@ -186,6 +241,7 @@ class Session:
                 self.floor_return.result,
                 scaled_live=getattr(sct, "scaled", False),
                 bar=self.floor_return.enemy_bar,
+                fallback_timer=self.floor_return.timer,
             )
             self.next_watchdog = now + WATCHDOG_INTERVAL
             self.update_status("Returning to the same floor")
@@ -205,12 +261,16 @@ class Session:
                 log.warning("Enemy capture failed: %s", exc)
 
         key = PAUSE_KEY if action == Action.PAUSE else RETRY_KEY
+        if self.tracker is not None:
+            self.track(action.name.lower() + "_requested")
         if self.device is not None:
             sent = self.device.press(action)
         else:
             if isinstance(sct, GameCapture):
                 sct.ensure_current()
             sent = macos.press(pid, key)
+        if self.tracker is not None:
+            self.track(action.name.lower() + ("_sent" if sent else "_skipped"))
         if not sent:
             return
         self.battle.sent(action, time.monotonic())
@@ -221,7 +281,7 @@ class Session:
         else:
             self.update_status("Checking for a new battle")
             tries = self.battle.retries
-            self.record(image, bar=bar)
+            self.record(image, bar=bar, fallback_timer=view.timer)
         if tries > 1:
             log.warning("Repeated %s after checking the screen (try %d)", key, tries)
 

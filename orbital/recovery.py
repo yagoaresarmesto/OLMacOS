@@ -25,13 +25,18 @@ class FloorRecovery:
         self.enemy = None
         self.enemy_bar = None
         self.enemy_at = None
+        self.timer = None
+        self.timer_at = None
         self.result = Result.UNKNOWN
+        self.victory_seen = False
 
     def reset(self):
         self.__init__()
 
-    def tick(self, sct, scene: Scene, now: float, click, enemy=None, *, enemy_bar=None) -> bool:
+    def tick(self, sct, scene: Scene, now: float, click, enemy=None, *, enemy_bar=None, timer=None) -> bool:
         """Return True only when a new loss has been verified."""
+        if self.floor is None and timer is not None and (scene == Scene.BATTLE or enemy is not None):
+            self.timer, self.timer_at = timer.copy(), now
         if self.floor is None and self.sample is not None and enemy is not None:
             self.enemy, self.enemy_bar, self.enemy_at = enemy, enemy_bar, now
             # A bright enemy bar can persist when player HP is too low to
@@ -77,6 +82,8 @@ class FloorRecovery:
             # Measure age before OCR or map loading.
             if self.enemy_at is None or now - self.enemy_at > 1.0:
                 self.enemy = self.enemy_bar = None
+            if self.timer_at is None or now - self.timer_at > 1.0:
+                self.timer = None
 
         offset, badge = self.sample
         gap = now - self.missing_since
@@ -87,6 +94,7 @@ class FloorRecovery:
         banner = floors.read_banner(sct, offset) if gap < 6 else None
         if banner == "victory":
             self.reset()
+            self.victory_seen = True
             return False
         if banner is None:
             if not direct or gap < 2:

@@ -10,6 +10,7 @@ from orbital import app
 from orbital.battle import Scene
 from orbital.session import Session
 from orbital.vision.hud import BarMatch, Observation
+from tests.test_timer import counter
 
 EMPTY = Observation(Scene.EMPTY, BarMatch(0.98, (0, -1)))
 MENU = Observation(Scene.PAUSED_EMPTY, EMPTY.match)
@@ -126,6 +127,43 @@ class SessionTests(unittest.TestCase):
             self.step(100, BLANK)
         self.ocr.assert_not_called()
         self.assertEqual(self.results.append.call_args.args[1:], (None, 100, "Timeout"))
+        self.assertEqual(self.results.append.call_args.kwargs["remaining_seconds"], 0)
+
+    def test_defeat_keeps_first_zero_time_even_if_pause_is_delayed_and_hp_unreadable(self):
+        self.ocr.return_value = None
+        image = counter("58")
+        self.step(1, EMPTY._replace(timer=image))
+        image[:] = 0
+        self.step(2, EMPTY._replace(timer=counter("55")))
+        self.step(3, MENU._replace(timer=counter("50")))
+        self.step(6, MENU)
+        self.results.append.assert_called_once()
+        self.assertEqual(self.results.append.call_args.kwargs["remaining_seconds"], 58)
+        self.step(9, LIVE)
+        self.step(10, LIVE)
+        self.step(11, MENU)
+        self.assertIsNone(self.results.append.call_args.kwargs["remaining_seconds"])
+
+    def test_paused_clock_is_a_fallback_and_never_controls_retry(self):
+        self.step(1, EMPTY)
+        self.step(2, MENU._replace(timer=counter("85") // 2))
+        self.assertEqual(self.results.append.call_args.kwargs["remaining_seconds"], 85)
+        self.assertEqual(self.press.call_args_list, [call("p"), call("r")])
+
+    def test_map_defeat_uses_last_visible_clock_without_requiring_an_hp_reading(self):
+        recovery = self.session.floor_return
+        self.step(1, LIVE._replace(timer=counter("8")))
+        recovery.result = "Defeat"
+        with patch.object(recovery, "tick", return_value=True):
+            self.step(1.25, BLANK)
+        self.assertEqual(self.results.append.call_args.kwargs["remaining_seconds"], 8)
+
+    def test_timer_failure_does_not_change_the_saved_attempt_or_retry(self):
+        with patch("orbital.session.timer.read_seconds", side_effect=ValueError("Bad clock")):
+            self.step(1, MENU)
+        self.press.assert_called_once_with("r")
+        self.assertIsNone(self.results.append.call_args.kwargs["remaining_seconds"])
+        self.assertEqual(self.results.append.call_args.args[1], 68)
 
     def test_result_banner_after_recorded_pause_does_not_duplicate(self):
         self.step(1, EMPTY)

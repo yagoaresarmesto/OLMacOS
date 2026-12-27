@@ -9,6 +9,7 @@ from mss import MSS
 from config import (
     AUTO_CALIBRATE,
     BACKGROUND_MODE,
+    BUG_TRACKER,
     DEBUG_HP,
     ENABLE_ENEMY_HP_LOGGING,
     ENABLE_FLOOR_RECOVERY,
@@ -78,7 +79,9 @@ def monitor(session: Session, template) -> None:
                 next_check = time.monotonic() + WINDOW_CHECK_INTERVAL
                 next_search = time.monotonic() + 10
                 region = get_capture_region(
-                    sct, include_enemy=ENABLE_FLOOR_RECOVERY and session.results is not None
+                    sct,
+                    include_enemy=ENABLE_FLOOR_RECOVERY and session.results is not None,
+                    include_timer=session.results is not None,
                 )
                 session.update_status("Monitoring MuMu")
                 while device is not None or macos.active_pid() == pid:
@@ -132,6 +135,7 @@ def monitor(session: Session, template) -> None:
         except Exception:
             # A broken capture must not authorize stale clicks or confirm a restart.
             session.reset_observations()
+            session.track("capture_error")
             failures += 1
             session.stats.errors += 1
             delay = min(30, 2 ** min(5, failures - 1))
@@ -152,6 +156,13 @@ def run_macro() -> None:
         results = ResultsLogger() if ENABLE_ENEMY_HP_LOGGING else None
         session = Session(results, time.monotonic(), device=device, debug_hp=DEBUG_HP)
         try:
+            if BUG_TRACKER:
+                try:
+                    from orbital.bug_tracker import Tracker
+
+                    session.tracker = Tracker().start()
+                except Exception as exc:
+                    log.warning("Bug tracker unavailable (%s). Macro continues.", type(exc).__name__)
             session.maintain(time.monotonic())
             if results is not None and results.db is not None:
                 log.info("[OK] SQLite database ready")
@@ -169,4 +180,11 @@ def run_macro() -> None:
         except KeyboardInterrupt:
             log.info("Stop requested.")
         finally:
-            session.close()
+            try:
+                session.close()
+            finally:
+                if session.tracker is not None:
+                    try:
+                        session.tracker.close()
+                    except Exception as exc:
+                        log.warning("Bug tracker shutdown incomplete (%s).", type(exc).__name__)

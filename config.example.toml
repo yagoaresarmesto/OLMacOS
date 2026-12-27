@@ -37,3 +37,7 @@ EXPORT_INTERVAL = 600
 PERFORMANCE_LOG_INTERVAL = 600
 WATCHDOG_INTERVAL = 180
 INCIDENT_LIMIT = 4  # 0 disables local incident screenshots.
+
+# Orbital Lift Bug Tracker. Local text diagnostics only, independent of HP logging.
+BUG_TRACKER = false
+BUG_TRACKER_MAX_MB = 128  # Total across sessions. Never deletes saved evidence.

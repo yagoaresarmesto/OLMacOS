@@ -35,6 +35,7 @@ class AppTests(unittest.TestCase):
             patch("orbital.app.startup.environment"),
             patch("orbital.macos.configure_input"),
             patch("orbital.app.configure_logging"),
+            patch("orbital.app.BUG_TRACKER", False),
             patch("orbital.app.ENABLE_ENEMY_HP_LOGGING", True),
             patch("orbital.app.ResultsLogger") as store,
             patch("orbital.app.MSS") as capture,

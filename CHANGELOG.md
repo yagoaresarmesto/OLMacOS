@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add `--clean` with confirmation, a running-session lock and a separate
+  choice for deleting Bug Tracker evidence and original workbook backups.
+- Add an optional local Orbital Lift Bug Tracker with filtered Unity traces,
+  battle events, manual incident markers and bounded storage. Disabled by default.
+- Record whole seconds remaining at each loss in SQLite and the Excel Attempts
+  sheet. Keep older results intact and leave missing readings blank.
 - Add opt-in per-attempt PNGs with the enemy bar and enlarged OCR crop.
   Filenames start with the committed Excel attempt number, including timeouts.
 - Align scaled HP bar outlines between pixel rows when the empty bar on a

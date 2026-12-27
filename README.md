@@ -117,13 +117,14 @@ project, including when PyCharm uses another working directory.
 | Startup | `main.py`, `orbital/startup.py`, `orbital/app.py` | Checks, migration, single instance, capture loop and shutdown |
 | Attempts | `orbital/session.py` | Connect observations to actions and record each loss once |
 | Decisions | `orbital/battle.py`, `orbital/recovery.py` | Pause, retry, cooldown and verified return to the same floor |
-| Screen | `orbital/vision/calibration.py`, `capture.py`, `hud.py`, `floors.py` | Game area, coordinates, HP bars, floor labels and menu validation |
+| Screen | `orbital/vision/calibration.py`, `capture.py`, `hud.py`, `timer.py`, `floors.py` | Game area, coordinates, HP bars, countdown, floor labels and menu validation |
 | Patterns | `orbital/vision/patterns.py`, `patrones.npz` | Load and validate the player bar and percent sign |
 | OCR | `orbital/vision/ocr.py` | Tesseract setup and preprocessing |
 | macOS | `orbital/macos.py` | Process focus, lock, input and window capture |
 | Background | `orbital/background.py` | MuMu instance selection, window crops and Android taps |
 | History | `orbital/storage.py`, `orbital/excel.py` | SQLite transactions, queued writes and Excel import/export |
 | Diagnostics | `orbital/diagnostics.py` | Statistics, rotating logs, HP evidence and incident screenshots |
+| Orbital Lift Bug Tracker | `orbital/bug_tracker/` | Optional local game exceptions and macro events |
 | Verification | `tests/`, `tests/fixtures/` | Offline tests and small crops from MuMu |
 
 Screen readers never send input. The session requests an action after a
@@ -134,8 +135,9 @@ keeps the pending attempt and key limits.
 ## Recovery
 
 - At reference scale OpenCV checks the player's bar and zero in a 648 × 54 pixel
-  region, searching up to 8 pixels on each side. With floor recovery and
-  HP logging enabled the same capture extends to the enemy bar (1472 × 54).
+  region, searching up to 8 pixels on each side. With HP logging enabled
+  the strip includes the clock (786 × 54). With both floor recovery and
+  HP logging enabled it extends to the enemy bar (1472 × 54).
   There is no extra screen grab or OCR per frame.
 - A bright 0% triggers Pause. A dimmed 0% with all three pause buttons
   triggers Retry. Pausing with life remaining will not cause a retry.
@@ -212,6 +214,16 @@ The floor stays blank if the badge is missing or unreadable, including
 very short attempts and runs with floor recovery disabled. These reporting
 values never select a floor or authorize input.
 
+**Time remaining (s)** in column I of **Attempts** shows the same whole
+seconds as the game clock. A normal loss uses
+the first frame with 0% player HP and falls back to the paused clock.
+If the game goes straight to the map, the macro can use the last visible
+clock within one second of the bars disappearing. Confirmed timeouts
+are recorded as `0`. Unreadable clocks and older attempts without a
+recorded time stay blank. The clock comes from the same capture as the HP
+bars and is read only when recording a loss. It never controls input.
+SQLite stores whole seconds in `remaining_seconds`.
+
 **Sessions** lists runs with recorded attempts, newest first. It shows
 the last attempt time, preset, attempt and timeout counts, best and average
 enemy HP among readable attempts, and the share with a valid HP reading.
@@ -235,6 +247,17 @@ Committed rows survive a forced stop even when Excel is behind.
 To start a new history, stop the macro and move **both** the database and
 the report to an archive folder. Removing only the spreadsheet will cause
 it to be regenerated from SQLite.
+
+To discard the history permanently, stop the macro, close Excel and run
+`python main.py --clean` in the project terminal with the virtual environment
+active. The command displays file counts and waits for confirmation.
+
+- Type `CLEAN` to remove generated Excel and SQLite results, HP screenshots,
+  diagnostic screenshots and macro logs. The next session starts at attempt 1.
+- Type `ALL` to also delete Bug Tracker sessions, incident evidence and
+  original pre-SQLite Excel backups.
+- Press Enter to cancel. Both cleanup options leave configuration, reference
+  images and unrelated files alone. The command refuses to run during a session.
 
 Console and `logs/macro.log` show session totals, attempts per hour, best HP,
 OCR acceptance, time since the last attempt, recoveries, errors, pending
@@ -265,6 +288,61 @@ Set `DEBUG_HP = false` and restart to stop saving images. The files are
 local, excluded from Git and the distribution ZIP, and independent of
 `INCIDENT_LIMIT`. You can remove them without changing SQLite or Excel.
 They remain on disk until you remove them.
+
+### Orbital Lift Bug Tracker
+
+Set `BUG_TRACKER = true` in `config.toml` and restart the macro. Set it back
+to `false` and restart to switch it off. It defaults to off. In that state
+the tracker creates no files, threads or ADB processes. It works independently
+of `DEBUG_HP`, Excel, SQLite, the monitor, the selected team and the floor.
+It never changes the retry strategy, pauses the macro or records video.
+
+The worker uses the running MuMu instance selected by `MUMU_DEVICE_INDEX`
+and an existing local ADB connection. It checks the package, process and
+Android user ID before following fresh Unity and AndroidRuntime messages
+for Guardian Tales KR or Global. It retries if the device or process changes.
+An ambiguous device, missing logs or disconnected ADB leaves the macro
+running. The tracker records observation gaps. It never clears Android logs.
+
+While the macro is running, use another terminal in the project directory.
+The first command shows the current session, stream status and counters.
+The second marks an incident immediately, even without an exception.
+
+```bash
+.venv/bin/python main.py --tracker-status
+.venv/bin/python main.py --save-incident
+```
+
+`waiting_for_unity` means the stream opened with no new Unity lines yet.
+`receiving` means a Unity line arrived within 30 seconds. After that
+the state changes to `silent`. An unavailable stream is retried in the
+background. A production client may omit exceptions or stack frames.
+Silence cannot rule out a bug.
+
+Open `logs/bug_tracker/<session>/incidents/<number>/report.md` first.
+Each incident includes a JSON summary and a timeline with up to 60 seconds
+of preceding context (4 MiB ring) and 20 seconds after the last related
+event, unless the stream or session ends sooner. Repeated matches extend
+one incident. The report distinguishes a suspicious exception, repeated
+matching stacks and a sustained log match. These are technical indicators
+only. Manual markers do not assert that a particular bug occurred.
+
+The session folder also contains `session.json`, `events.jsonl` and
+`attempts.jsonl`. Each line in a JSONL file is a JSON object. Use
+`attempt` within a session and `result_id` for the Excel number when known.
+The first fight can already be in progress. Scene changes and verified
+retries describe what the macro observed. They do not measure engine load
+times. Log lines include device time in microseconds, estimated Mac time,
+receipt time and a monotonic timestamp. Each connection records its clock
+offset and estimated uncertainty. Stack frames share a trace number within
+that connection. Only technical symbols and selected fields are retained.
+Free-form messages, method arguments, images and audio are excluded.
+
+`BUG_TRACKER_MAX_MB = 128` sets the total local budget in MiB across sessions.
+When the budget runs out, only the tracker stops. It never deletes earlier
+evidence. With the macro stopped, move old session folders elsewhere or
+increase the budget. The next enabled start flags interrupted reports.
+The tracker directory is excluded from Git and the release ZIP.
 
 ## Manual installation for PyCharm
 

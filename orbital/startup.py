@@ -108,7 +108,7 @@ def check_database():
             if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise RuntimeError("SQLite integrity check failed")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (1, 2, 3):
+            if version not in (1, 2, 3, 4):
                 raise RuntimeError(f"Unsupported SQLite version {version}")
         log.info("[OK] SQLite v%d (%s)", version, path.relative_to(config.PROJECT_DIR))
     else:

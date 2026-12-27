@@ -251,12 +251,14 @@ class FloorTests(unittest.TestCase):
 
     def test_old_percentage_never_used_after_gap(self):
         self.arm()
-        self.path.tick(self.sct, Scene.BATTLE, 5, self.click, np.ones((26, 68, 3)), enemy_bar=object())
+        self.path.tick(self.sct, Scene.BATTLE, 5, self.click, np.ones((26, 68, 3)),
+                       enemy_bar=object(), timer=np.ones((54, 100, 3)))
         self.sct.image[477:509, 701:811, :3] = 255
         self.ocr.side_effect = ["time over", "1340 floor"]
         self.assertTrue(self.path.tick(self.sct, Scene.UNKNOWN, 8, self.click))
         self.assertIsNone(self.path.enemy)
         self.assertIsNone(self.path.enemy_bar)
+        self.assertIsNone(self.path.timer)
         self.assertEqual(self.path.result, "Timeout")
 
     def test_repeated_clicks_are_bounded(self):

@@ -72,6 +72,9 @@ EXPORT_INTERVAL = _settings["EXPORT_INTERVAL"]
 PERFORMANCE_LOG_INTERVAL = _settings["PERFORMANCE_LOG_INTERVAL"]
 WATCHDOG_INTERVAL = _settings["WATCHDOG_INTERVAL"]
 INCIDENT_LIMIT = _settings["INCIDENT_LIMIT"]
+BUG_TRACKER = _settings["BUG_TRACKER"]
+BUG_TRACKER_MAX_MB = _settings["BUG_TRACKER_MAX_MB"]
+BUG_TRACKER_DIR = PROJECT_DIR / "logs" / "bug_tracker"
 
 # Calibration at the original monitor scale. Boxes are (left, top, right, bottom).
 REFERENCE_SIZE = (1512, 982)

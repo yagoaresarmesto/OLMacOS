@@ -12,8 +12,8 @@ from orbital import excel
 from orbital.battle import Result
 
 log = logging.getLogger("orbital")
-COLUMNS = "id, detected_at, hp, result, floor, preset, session_start"
-INSERT = f"INSERT INTO attempts ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)"
+COLUMNS = "id, detected_at, hp, result, floor, preset, session_start, remaining_seconds"
+INSERT = f"INSERT INTO attempts ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 REPORT_ROWS = f"SELECT {COLUMNS} FROM attempts ORDER BY hp IS NULL, hp, id"
 SESSION_ROWS = """
     SELECT session_start, MAX(detected_at), preset, COUNT(*), SUM(result='Timeout'),
@@ -34,7 +34,7 @@ def _connect(database, report):
     db = sqlite3.connect(database, timeout=0.25)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version in (0, 1, 2):
+        if version in (0, 1, 2, 3):
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 if version == 0:
@@ -47,9 +47,12 @@ def _connect(database, report):
                 if version < 2:
                     db.execute("ALTER TABLE attempts ADD COLUMN result TEXT NOT NULL DEFAULT 'Unknown'")
                 # Keep historical rows unclassified. Never infer a floor or preset.
-                db.execute("ALTER TABLE attempts ADD COLUMN floor INTEGER")
-                db.execute("ALTER TABLE attempts ADD COLUMN preset TEXT")
-                db.execute("ALTER TABLE attempts ADD COLUMN session_start TEXT")
+                if version < 3:
+                    db.execute("ALTER TABLE attempts ADD COLUMN floor INTEGER")
+                    db.execute("ALTER TABLE attempts ADD COLUMN preset TEXT")
+                    db.execute("ALTER TABLE attempts ADD COLUMN session_start TEXT")
+                db.execute("ALTER TABLE attempts ADD COLUMN remaining_seconds INTEGER "
+                           "CHECK(remaining_seconds BETWEEN 0 AND 99)")
                 if version == 0 and report.exists():
                     db.execute("SAVEPOINT legacy")
                     try:
@@ -65,8 +68,8 @@ def _connect(database, report):
                             report.name,
                         )
                     db.execute("RELEASE legacy")
-                db.execute("PRAGMA user_version = 3")
-        elif version != 3:
+                db.execute("PRAGMA user_version = 4")
+        elif version != 4:
             raise ValueError(f"Unknown results database version {version}")
         return db
     except BaseException:
@@ -88,10 +91,12 @@ class ResultsLogger:
         self.failures = 0
         self.closed = False
 
-    def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None, debug=None):
+    def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None, debug=None,
+               remaining_seconds=None):
         if len(self.pending) == self.pending.maxlen:
             log.error("Database queue full. Oldest unsaved attempt will be lost.")
-        row = (None, detected_at.isoformat(), percentage, result, floor, self.preset, self.session_start)
+        row = (None, detected_at.isoformat(), percentage, result, floor, self.preset,
+               self.session_start, remaining_seconds)
         self.pending.append((row, debug))
         return self.flush(now)
 
