@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in per-attempt PNGs with the enemy bar and enlarged OCR crop.
+  Filenames start with the committed Excel attempt number, including timeouts.
 - Align scaled HP bar outlines between pixel rows when the empty bar on a
   2560 × 1440 display falls just below the match threshold.
 - Verify an extra digit in out-of-range enemy HP with a single-word OCR pass

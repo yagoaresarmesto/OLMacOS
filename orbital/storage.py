@@ -88,12 +88,11 @@ class ResultsLogger:
         self.failures = 0
         self.closed = False
 
-    def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None):
+    def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None, debug=None):
         if len(self.pending) == self.pending.maxlen:
             log.error("Database queue full. Oldest unsaved attempt will be lost.")
-        self.pending.append((
-            None, detected_at.isoformat(), percentage, result, floor, self.preset, self.session_start
-        ))
+        row = (None, detected_at.isoformat(), percentage, result, floor, self.preset, self.session_start)
+        self.pending.append((row, debug))
         return self.flush(now)
 
     def flush(self, now, force=False):
@@ -112,12 +111,14 @@ class ResultsLogger:
             if not self.pending:
                 return None
 
+            screenshots = []
             with self.db:
-                for row in self.pending:
+                for row, debug in self.pending:
                     cursor = self.db.execute(INSERT, row)
+                    if debug is not None:
+                        screenshots.append((debug, cursor.lastrowid, row))
             self.pending.clear()
             self.dirty = True
-            return cursor.lastrowid
         except Exception:
             self.failures += 1
             self.retry_at = now + 30
@@ -126,6 +127,16 @@ class ResultsLogger:
                 self.db.close()
                 self.db = None
             return None
+
+        # The committed IDs also match Excel after a delayed SQLite flush.
+        # An image failure must never requeue a committed attempt.
+        for debug, number, row in screenshots:
+            try:
+                path = debug.save(self.database.parent / "debug_hp", number, *row[1:4])
+                log.info("HP debug: %s", path.name)
+            except Exception as exc:
+                log.warning("Attempt %d saved without HP screenshot: %s", number, exc)
+        return cursor.lastrowid
 
     def service(self, now, force=False):
         if self.db is None or self.pending:

@@ -5,12 +5,16 @@ import resource
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from typing import NamedTuple
 
 import cv2
+import numpy as np
 
 from config import INCIDENT_DIR, INCIDENT_LIMIT, LOG_FILE
 from orbital import macos
+from orbital.battle import Result
 from orbital.vision import ocr
 
 log = logging.getLogger("orbital")
@@ -69,6 +73,36 @@ def diagnose(pid, use_ocr=True, *, device=None):
                     break
     except Exception as exc:
         log.warning("Diagnostic unavailable: %s", exc)
+
+
+class HPDebug(NamedTuple):
+    crop: np.ndarray | None
+    bar: np.ndarray | None
+
+    def save(self, directory, number, detected_at, hp, result):
+        if self.crop is None:
+            raise ValueError("No fresh enemy HP image was available")
+
+        # Integer enlargement preserves the exact OCR pixels, including dimming.
+        zoom = cv2.resize(self.crop, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+        image = zoom
+        if self.bar is not None:
+            h, w = self.bar.shape[:2]
+            image = np.full((h + 24 + zoom.shape[0], w, 3), 20, dtype=np.uint8)
+            image[:h] = self.bar
+            x = (w - zoom.shape[1]) // 2
+            image[h + 12:-12, x:x + zoom.shape[1]] = zoom
+
+        stamp = datetime.fromisoformat(detected_at).strftime("%Y%m%d-%H%M%S")
+        reading = f"{hp}pct" if hp is not None else "unreadable"
+        path = directory / f"{number:04d}_{reading}_{Result(result).value}_{stamp}.png"
+        directory.mkdir(parents=True, exist_ok=True)
+        ok, png = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+        if not ok:
+            raise OSError("Could not encode the HP screenshot")
+        with path.open("xb") as file:
+            file.write(png)
+        return path
 
 
 @dataclass

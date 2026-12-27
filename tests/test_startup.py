@@ -22,6 +22,7 @@ class StartupTests(unittest.TestCase):
         defaults = config.load_settings(self.root)
         self.assertEqual(defaults["SEARCH_INTERVAL"], 0.2)
         self.assertEqual(defaults["MUMU_DEVICE_INDEX"], 0)
+        self.assertFalse(defaults["DEBUG_HP"])
         settings = 'PRESET = "Team A"\nBACKGROUND_MODE = false\nSTART_DELAY = 0\n'
         self.local.write_text(settings)
         startup.prepare_workspace(self.root)
@@ -32,7 +33,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.local.read_text(), settings)
 
     def test_invalid_settings_rejected(self):
-        for text in ("MUMU_DEVICE_INDEX = true", "BACKGROUND_MODE = 0", "SEARCH_INTERVAL = 0",
+        for text in ("MUMU_DEVICE_INDEX = true", "BACKGROUND_MODE = 0", "DEBUG_HP = 1", "SEARCH_INTERVAL = 0",
                      "WINDOW_CHECK_INTERVAL = nan", 'PRESET = "\\u0001"', "XYZ = 0", "PRESET ="):
             with self.subTest(text):
                 self.local.write_text(text)

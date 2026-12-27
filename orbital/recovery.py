@@ -23,16 +23,17 @@ class FloorRecovery:
         self.active_seconds = 0.0
         self.last_active = None
         self.enemy = None
+        self.enemy_bar = None
         self.enemy_at = None
         self.result = Result.UNKNOWN
 
     def reset(self):
         self.__init__()
 
-    def tick(self, sct, scene: Scene, now: float, click, enemy=None) -> bool:
+    def tick(self, sct, scene: Scene, now: float, click, enemy=None, *, enemy_bar=None) -> bool:
         """Return True only when a new loss has been verified."""
         if self.floor is None and self.sample is not None and enemy is not None:
-            self.enemy, self.enemy_at = enemy, now
+            self.enemy, self.enemy_bar, self.enemy_at = enemy, enemy_bar, now
             # A bright enemy bar can persist when player HP is too low to
             # identify combat. Keep the image, but never click on this evidence.
             if scene == Scene.UNKNOWN:
@@ -75,7 +76,7 @@ class FloorRecovery:
             self.missing_since = now
             # Measure age before OCR or map loading.
             if self.enemy_at is None or now - self.enemy_at > 1.0:
-                self.enemy = None
+                self.enemy = self.enemy_bar = None
 
         offset, badge = self.sample
         gap = now - self.missing_since

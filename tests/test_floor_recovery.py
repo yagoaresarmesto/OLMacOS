@@ -90,9 +90,11 @@ class PreviewOCRTests(unittest.TestCase):
         original = screen.image
         for x, y in [(0, 0), (-8, -8), (8, 8), (0, -1)]:
             screen.image = np.roll(original, (y, x), axis=(0, 1))
-            seen = observe(screen, region, template)
+            seen = observe(screen, region, template, debug_hp=True)
             self.assertEqual(seen.enemy.shape, (26, 68, 3))
+            np.testing.assert_array_equal(seen.enemy_bar, screen.grab(region)[:, -648:, :3])
             self.assertEqual(read_enemy_percentage(seen.enemy), 15)
+        self.assertIsNone(observe(screen, region, template).enemy_bar)
         screen.image //= 2
         self.assertIsNone(observe(screen, region, template).enemy)
         small = get_capture_region(screen, include_enemy=False)
@@ -235,22 +237,26 @@ class FloorTests(unittest.TestCase):
         self.arm()
         latest = np.ones((26, 68, 3), dtype=np.uint8)
         self.path.tick(self.sct, Scene.BATTLE, 5, self.click, latest.copy())
-        self.path.tick(self.sct, Scene.UNKNOWN, 6, self.click, latest)
+        bar = object()
+        self.path.tick(self.sct, Scene.UNKNOWN, 6, self.click, latest, enemy_bar=bar)
         self.ocr.assert_not_called()
         self.sct.image[477:509, 701:811, :3] = 255
         self.ocr.side_effect = ["time over", "1340 floor"]
         self.assertTrue(self.path.tick(self.sct, Scene.UNKNOWN, 6.25, self.click))
         self.assertIs(self.path.enemy, latest)
+        self.assertIs(self.path.enemy_bar, bar)
         self.path.reset()
         self.assertIsNone(self.path.enemy)
+        self.assertIsNone(self.path.enemy_bar)
 
     def test_old_percentage_never_used_after_gap(self):
         self.arm()
-        self.path.tick(self.sct, Scene.BATTLE, 5, self.click, np.ones((26, 68, 3)))
+        self.path.tick(self.sct, Scene.BATTLE, 5, self.click, np.ones((26, 68, 3)), enemy_bar=object())
         self.sct.image[477:509, 701:811, :3] = 255
         self.ocr.side_effect = ["time over", "1340 floor"]
         self.assertTrue(self.path.tick(self.sct, Scene.UNKNOWN, 8, self.click))
         self.assertIsNone(self.path.enemy)
+        self.assertIsNone(self.path.enemy_bar)
         self.assertEqual(self.path.result, "Timeout")
 
     def test_repeated_clicks_are_bounded(self):

@@ -32,6 +32,7 @@ MENU_CLICK_DELAY = 1.5
 
 # Results and diagnostics
 ENABLE_ENEMY_HP_LOGGING = true
+DEBUG_HP = false  # Save the enemy bar and OCR crop per attempt in data/debug_hp/.
 EXPORT_INTERVAL = 600
 PERFORMANCE_LOG_INTERVAL = 600
 WATCHDOG_INTERVAL = 180

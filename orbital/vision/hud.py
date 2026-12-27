@@ -30,6 +30,7 @@ class Observation(NamedTuple):
     match: BarMatch | None = None
     signature: bytes = b""
     enemy: np.ndarray | None = None
+    enemy_bar: np.ndarray | None = None
 
 
 PLAYER_WIDTH = BAR_BOX[2] - BAR_BOX[0] + 2 * BAR_SEARCH_MARGIN
@@ -57,6 +58,16 @@ def get_capture_region(sct, include_enemy=True):
 
 def capture_enemy_percentage(sct, offset=(0, 0)):
     return cv2.cvtColor(grab_box(sct, ENEMY_PERCENT_BOX, offset), cv2.COLOR_BGRA2BGR)
+
+
+def capture_enemy_bar(sct, offset=(0, 0)):
+    """Take one paused capture. The OCR input and debug bar share a frame."""
+    left, top, right, bottom = BAR_BOX
+    x = REFERENCE_SIZE[0] - right
+    box = (x, top, REFERENCE_SIZE[0] - left, bottom)
+    bar = cv2.cvtColor(grab_box(sct, box, offset), cv2.COLOR_BGRA2BGR)
+    x1, y1, x2, y2 = ENEMY_PERCENT_BOX
+    return bar[y1 - top:y2 - top, x1 - x:x2 - x], bar
 
 
 def pause_menu_visible(sct, offset=(0, 0)):
@@ -173,7 +184,7 @@ def _playing(pixels, gray, scaled=False):
     return np.count_nonzero((g > 150) & (g > r + 20) & (g > b + 65)) >= 8
 
 
-def observe(sct, region, template, after_defeat=False) -> Observation:
+def observe(sct, region, template, after_defeat=False, *, debug_hp=False) -> Observation:
     strip = np.asarray(sct.grab(region))
     pixels = strip[:, :PLAYER_WIDTH]
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
@@ -185,7 +196,12 @@ def observe(sct, region, template, after_defeat=False) -> Observation:
     match = _match_empty(gray, template, threshold, scaled=scaled)
     if match is None:
         scene = Scene.BATTLE if _playing(pixels, gray, scaled) else Scene.UNKNOWN
-        return Observation(scene, signature=signature, enemy=live_enemy(strip, scaled))
+        enemy = live_enemy(strip, scaled)
+        # Keep only the enemy side of the existing capture for a possible timeout.
+        bar = None
+        if debug_hp and enemy is not None:
+            bar = cv2.cvtColor(strip[:, -PLAYER_WIDTH:], cv2.COLOR_BGRA2BGR)
+        return Observation(scene, signature=signature, enemy=enemy, enemy_bar=bar)
 
     y = BAR_SEARCH_MARGIN + match.offset[1]
     if gray[y + 1, 90:-90:12].mean() > 175:

@@ -152,7 +152,7 @@ class CalibrationTests(unittest.TestCase):
             session = Session(None, 0)
             with self.assertRaises(CalibrationPending):
                 session.handle(capture, 42, view, 1)
-            session.floor_return.tick = lambda sc, scene, now, send, hp: send(680, 520)
+            session.floor_return.tick = lambda sc, scene, now, send, hp, *, enemy_bar=None: send(680, 520)
             with self.assertRaises(CalibrationPending):
                 session.check_floor(capture, 42, view, 2)
             press.assert_not_called()

@@ -75,10 +75,12 @@ class SessionTests(unittest.TestCase):
         self.configure.cache_clear.assert_called_once()
 
     def test_timeout_uses_cached_image_once_even_if_retry_is_delayed(self):
+        self.session = Session(self.results, 0, debug_hp=True)
         recovery = self.session.floor_return
         recovery.floor = 1340
         image = object()
         recovery.enemy = image
+        bar = recovery.enemy_bar = object()
         recovery.result = "Timeout"
         with patch.object(recovery, "tick", side_effect=[True, False, False, False]):
             self.step(100, BLANK)
@@ -90,6 +92,7 @@ class SessionTests(unittest.TestCase):
         self.results.append.assert_called_once()
         self.assertEqual(self.results.append.call_args.args[1:], (68, 100, "Timeout"))
         self.assertEqual(self.results.append.call_args.kwargs["floor"], 1340)
+        self.assertEqual(self.results.append.call_args.kwargs["debug"], (image, bar))
         self.assertEqual(self.session.stats.recovered, 1)
         self.assertIsNone(recovery.enemy)
 

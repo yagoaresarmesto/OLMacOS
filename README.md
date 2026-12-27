@@ -123,7 +123,7 @@ project, including when PyCharm uses another working directory.
 | macOS | `orbital/macos.py` | Process focus, lock, input and window capture |
 | Background | `orbital/background.py` | MuMu instance selection, window crops and Android taps |
 | History | `orbital/storage.py`, `orbital/excel.py` | SQLite transactions, queued writes and Excel import/export |
-| Diagnostics | `orbital/diagnostics.py` | Statistics, rotating logs and incident screenshots |
+| Diagnostics | `orbital/diagnostics.py` | Statistics, rotating logs, HP evidence and incident screenshots |
 | Verification | `tests/`, `tests/fixtures/` | Offline tests and small crops from MuMu |
 
 Screen readers never send input. The session requests an action after a
@@ -243,7 +243,28 @@ writes, peak memory and search latency. The first summary appears after
 are kept, around 500 KB each. During stalls or repeated key failures the
 macro keeps up to four local JPEGs of the MuMu window in `logs/incidents/`,
 at most one every three minutes. Set `INCIDENT_LIMIT = 0` to disable saving
-these images. Normal attempts do not save screenshots.
+these images. Normal attempts do not save screenshots by default.
+
+### Checking enemy HP readings
+
+Set `DEBUG_HP = true` in your local `config.toml`, keep
+`ENABLE_ENEMY_HP_LOGGING = true` and restart the macro. In `data/debug_hp/`,
+look for the **Attempt** number from Excel at the start of the PNG filename.
+For example, `0071_90pct_Defeat_20261227-162328.png` is attempt 71.
+The percentage in the name is the logged value. Compare it with the enemy
+bar and the enlarged, unfiltered OCR input in the picture.
+
+The macro captures the bar just before Retry. For timeouts it reuses the
+last fresh bar from combat. This adds no screen grabs or OCR passes.
+Rejected readings are saved as `unreadable` when pixels are available.
+If the frame is missing or saving fails, the log explains why the attempt
+has no image. A delayed database write delays the PNG until the attempt
+has its final number.
+
+Set `DEBUG_HP = false` and restart to stop saving images. The files are
+local, excluded from Git and the distribution ZIP, and independent of
+`INCIDENT_LIMIT`. You can remove them without changing SQLite or Excel.
+They remain on disk until you remove them.
 
 ## Manual installation for PyCharm
 

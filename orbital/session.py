@@ -16,7 +16,7 @@ from config import (
 )
 from orbital import macos
 from orbital.battle import Action, Battle, Result, Scene
-from orbital.diagnostics import Stats, diagnose
+from orbital.diagnostics import HPDebug, Stats, diagnose
 from orbital.recovery import FloorRecovery
 from orbital.vision import floors, hud, ocr
 from orbital.vision.calibration import CalibrationPending
@@ -26,8 +26,9 @@ log = logging.getLogger("orbital")
 
 
 class Session:
-    def __init__(self, results, now, *, device=None):
+    def __init__(self, results, now, *, device=None, debug_hp=False):
         self.results = results
+        self.debug_hp = debug_hp and results is not None
         self.device = device
         self.stats = Stats(now)
         self.battle = Battle()
@@ -62,7 +63,7 @@ class Session:
             self._report_badge = letters
         return self._report_floor
 
-    def record(self, image=None, result: Result = Result.DEFEAT, *, scaled_live=False) -> None:
+    def record(self, image=None, result: Result = Result.DEFEAT, *, scaled_live=False, bar=None) -> None:
         """Consume the defeat once, independently of the number of key retries."""
         if self.pending_at is None:
             return
@@ -84,7 +85,10 @@ class Session:
             except Exception as exc:
                 floor = None
                 log.warning("Floor unavailable for report: %s", exc)
-            number = self.results.append(self.pending_at, hp, self.stats.last_attempt, result, floor=floor)
+            debug = HPDebug(image, bar) if self.debug_hp else None
+            number = self.results.append(
+                self.pending_at, hp, self.stats.last_attempt, result, floor=floor, debug=debug
+            )
             if hp is not None:
                 self.stats.reads += 1
                 if self.stats.best is None or hp < self.stats.best:
@@ -162,7 +166,7 @@ class Session:
             return False
 
         try:
-            lost = self.floor_return.tick(sct, view.scene, now, click, view.enemy)
+            lost = self.floor_return.tick(sct, view.scene, now, click, view.enemy, enemy_bar=view.enemy_bar)
         except (macos.FailSafeException, CalibrationPending):
             raise
         except Exception as exc:
@@ -181,15 +185,19 @@ class Session:
                 self.floor_return.enemy,
                 self.floor_return.result,
                 scaled_live=getattr(sct, "scaled", False),
+                bar=self.floor_return.enemy_bar,
             )
             self.next_watchdog = now + WATCHDOG_INTERVAL
             self.update_status("Returning to the same floor")
 
     def send(self, sct, pid, view, action):
-        image = None
+        image = bar = None
         if action == Action.RETRY and self.pending_at and self.results is not None:
             try:
-                image = hud.capture_enemy_percentage(sct, view.match.offset)
+                if self.debug_hp:
+                    image, bar = hud.capture_enemy_bar(sct, view.match.offset)
+                else:
+                    image = hud.capture_enemy_percentage(sct, view.match.offset)
             except CalibrationPending:
                 raise
             except Exception as exc:
@@ -213,7 +221,7 @@ class Session:
         else:
             self.update_status("Checking for a new battle")
             tries = self.battle.retries
-            self.record(image)
+            self.record(image, bar=bar)
         if tries > 1:
             log.warning("Repeated %s after checking the screen (try %d)", key, tries)
 

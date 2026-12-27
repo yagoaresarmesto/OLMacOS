@@ -9,6 +9,7 @@ from mss import MSS
 from config import (
     AUTO_CALIBRATE,
     BACKGROUND_MODE,
+    DEBUG_HP,
     ENABLE_ENEMY_HP_LOGGING,
     ENABLE_FLOOR_RECOVERY,
     POST_RETRY_DELAY,
@@ -85,7 +86,7 @@ def monitor(session: Session, template) -> None:
                     if calibrated and start >= next_check:
                         sct.ensure_current()
                         next_check = start + WINDOW_CHECK_INTERVAL
-                    view = observe(sct, region, template, session.battle.defeated)
+                    view = observe(sct, region, template, session.battle.defeated, debug_hp=session.debug_hp)
                     now = time.monotonic()
                     session.stats.sample(now - start)
                     if device is None and macos.active_pid() != pid:
@@ -149,7 +150,7 @@ def run_macro() -> None:
         startup.environment()
         template = load_template()
         results = ResultsLogger() if ENABLE_ENEMY_HP_LOGGING else None
-        session = Session(results, time.monotonic(), device=device)
+        session = Session(results, time.monotonic(), device=device, debug_hp=DEBUG_HP)
         try:
             session.maintain(time.monotonic())
             if results is not None and results.db is not None:
@@ -159,6 +160,10 @@ def run_macro() -> None:
                 if device is not None else "Foreground mode. Bring MuMu to the foreground."
             )
             log.info("Starting in %ds. %s HP logging: %s", START_DELAY, mode, "on" if results else "off")
+            if session.debug_hp:
+                log.info("HP debug enabled. Saving enemy bars in data/debug_hp/")
+            elif DEBUG_HP:
+                log.warning("HP debug requires ENABLE_ENEMY_HP_LOGGING = true.")
             time.sleep(START_DELAY)
             monitor(session, template)
         except KeyboardInterrupt:

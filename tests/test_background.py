@@ -103,7 +103,7 @@ class BackgroundTests(unittest.TestCase):
         self.device.connect()
         session = Session(None, 0, device=self.device)
 
-        def navigate(sct, scene, now, send, hp):
+        def navigate(sct, scene, now, send, hp, *, enemy_bar=None):
             for x, y in TARGET.values():
                 self.assertTrue(send(x, y + 81))
             return False
@@ -163,6 +163,7 @@ class BackgroundTests(unittest.TestCase):
             patch("orbital.app.startup.prepare_workspace"),
             patch("orbital.app.startup.environment"),
             patch.object(app, "ENABLE_ENEMY_HP_LOGGING", False),
+            patch.object(app, "DEBUG_HP", False),
             patch.object(app, "configure_logging"),
             patch.object(macos, "single_instance"),
             patch.object(macos, "configure_input") as configure,
