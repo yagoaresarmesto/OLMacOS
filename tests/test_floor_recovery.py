@@ -94,7 +94,9 @@ class PreviewOCRTests(unittest.TestCase):
             self.assertEqual(seen.enemy.shape, (26, 68, 3))
             np.testing.assert_array_equal(seen.enemy_bar, screen.grab(region)[:, -648:, :3])
             self.assertEqual(read_enemy_percentage(seen.enemy), 15)
-        self.assertIsNone(observe(screen, region, template).enemy_bar)
+            compact = observe(screen, region, template)
+            np.testing.assert_array_equal(compact.enemy_bar, seen.enemy_bar[25:30])
+            self.assertEqual(read_enemy_percentage(compact.enemy, bar=compact.enemy_bar), 15)
         screen.image //= 2
         self.assertIsNone(observe(screen, region, template).enemy)
         small = get_capture_region(screen, include_enemy=False)

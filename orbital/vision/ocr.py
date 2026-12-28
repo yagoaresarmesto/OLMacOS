@@ -9,13 +9,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from config import ENEMY_PERCENT_BOX
+from config import BAR_BOX, BAR_SEARCH_MARGIN, ENEMY_PERCENT_BOX, REFERENCE_SIZE
 from orbital.vision.patterns import load_patterns
 
 log = logging.getLogger("orbital")
 
 HP_SCALE = 4
 DIGITS_WIDTH = 40  # Reference pixels before the percent sign.
+BAR_INSET = 8  # Border between the reference bar box and its colored interior.
+FILL_TOLERANCE = 4  # Percentage points, including alignment and display rounding.
 
 
 @cache
@@ -88,7 +90,56 @@ def _hp_text(engine, pixels, psm):
     ).strip()
 
 
-def read_enemy_percentage(image, *, scaled_live=False):
+def _red_hp_range(bar):
+    """Bound the reading by a continuous red fill, never infer exact HP from it."""
+    if bar is None or bar.ndim != 3 or bar.shape[0] < 5 or bar.shape[2] < 3:
+        return None
+    width = BAR_BOX[2] - BAR_BOX[0]
+    margin = (bar.shape[1] - width) // 2
+    if margin not in (0, BAR_SEARCH_MARGIN) or bar.shape[1] != width + 2 * margin:
+        return None
+
+    # Live timeout strips include the search margin. Paused bars are aligned.
+    # Stop before the digits, which cover the fill on a nearly full bar.
+    middle = bar.shape[0] // 2
+    start = margin + BAR_INSET
+    end = margin + ENEMY_PERCENT_BOX[0] - (REFERENCE_SIZE[0] - BAR_BOX[2])
+    band = bar[middle - 2:middle + 3, start:end, :3].astype(np.int16)
+    blue, green, red = cv2.split(band)
+    filled = (red >= 45) & (red >= np.maximum(blue, green) + 30)
+    columns = np.flatnonzero(filled.sum(axis=0) >= 3)
+    if len(columns) < 12:
+        return None
+    edge = int(columns[-1]) + 1
+    if edge - len(columns) > margin + 4:
+        return None  # Broken or occluded fill is not reliable evidence.
+    percent = 100 * edge / (width - 2 * BAR_INSET)
+    obscured = edge >= end - start - margin - 4
+    return max(0, percent - FILL_TOLERANCE), 100 if obscured else percent + FILL_TOLERANCE
+
+
+def _verify_fill(engine, image, value, bounds):
+    if bounds is None or bounds[0] <= value <= bounds[1]:
+        return value
+
+    # Grayscale and binary line OCR can both mistake 90% for 30%. Read the
+    # digits as one word, using green to suppress the red background.
+    digits = cv2.resize(image[:, :DIGITS_WIDTH, 1], None, fx=HP_SCALE, fy=HP_SCALE,
+                        interpolation=cv2.INTER_CUBIC)
+    binary = cv2.threshold(digits, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    word = _hp_text(engine, binary, 8)
+    if 10 <= value <= 99 and re.fullmatch(r"[1-9]\d", word):
+        candidate = int(word)
+        # A tens-digit correction must preserve the independently read units.
+        if candidate % 10 == value % 10 and bounds[0] <= candidate <= bounds[1]:
+            log.info("Enemy HP rechecked against red bar: %d%% -> %d%%", value, candidate)
+            return candidate
+    log.warning("Enemy HP rejected by red bar: OCR=%d%%, digits=%r, expected %.1f-%.1f%%",
+                value, word, *bounds)
+    return None
+
+
+def read_enemy_percentage(image, *, scaled_live=False, bar=None):
     pytesseract = configure_ocr()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     digits_only = _fps_over_percent(image, gray)
@@ -126,7 +177,7 @@ def read_enemy_percentage(image, *, scaled_live=False):
             value = int(first[1])
             other = int(second[1])
             if value == other and value <= 100:
-                return value
+                return _verify_fill(pytesseract, image, value, _red_hp_range(bar))
 
             # Line segmentation can split the 7 in 72% into 71. Retry the
             # original binary image as a single word only on impossible HP.
@@ -139,7 +190,9 @@ def read_enemy_percentage(image, *, scaled_live=False):
                 and _two_separate_digits(threshold_version)
             ):
                 word = _hp_text(pytesseract, threshold_version, 8)
-                if re.fullmatch(rf"{value}\s*%", word):
+                bounds = _red_hp_range(bar)
+                if (re.fullmatch(rf"{value}\s*%", word)
+                        and (bounds is None or bounds[0] <= value <= bounds[1])):
                     log.info("Enemy HP confirmed by single-word OCR: %s -> %s", binary_text, word)
                     return value
     except RuntimeError as exc:

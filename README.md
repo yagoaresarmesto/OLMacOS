@@ -172,7 +172,7 @@ It clicks **Confirm** only after that step and leaves the formation unchanged.
 Two live HP frames confirm the next fight.
 
 On a timeout the game hides both HP bars. The macro keeps the latest
-visible enemy percentage as a small image in memory. It runs percentage
+visible enemy percentage and five rows of the enemy bar in memory. It runs percentage
 OCR only after a loss, using a crop at most one second old when
 the bars disappeared. This records the last visible value, which may
 miss damage after the last sample. Ordinary 0% retries use the paused image.
@@ -184,6 +184,15 @@ the reader checks the same binary pixels once more in single-word mode.
 It accepts the result only if this confirms the complete grayscale percentage.
 Two different valid values still leave the cell blank. This check is disabled
 when the FPS counter obscures the percent sign.
+
+The macro checks the percentage against the red fill from the same frame,
+even with `DEBUG_HP` off. It allows for rounding, scaling and the digits
+covering the right end. If two matching readings disagree with a clear
+bar, it reads the digits alone in single-word mode using the green channel.
+It accepts a corrected tens digit only when the units digit stays the same
+and the new reading fits the bar. Otherwise HP stays blank. This catches
+cases such as 90% read as 30% without estimating exact HP from bar length.
+The check runs only when recording a result or running `--check`.
 
 If the banner was missed, a second route requires at least 85 seconds
 of observed combat at the default speed and the same unfinished floor

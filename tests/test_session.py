@@ -26,7 +26,8 @@ class SessionTests(unittest.TestCase):
         self.press = self.enterContext(patch("orbital.macos.pyautogui.press"))
         self.clock = self.enterContext(patch("orbital.app.time.monotonic", return_value=0))
         self.diagnostic = self.enterContext(patch("orbital.session.diagnose"))
-        self.capture = self.enterContext(patch("orbital.vision.hud.capture_enemy_percentage"))
+        self.capture = self.enterContext(patch("orbital.vision.hud.capture_enemy_bar",
+                                               return_value=(object(), object())))
         self.configure = self.enterContext(patch("orbital.vision.ocr.configure_ocr"))
         self.ocr = self.enterContext(patch("orbital.vision.ocr.read_enemy_percentage", return_value=68))
         self.enterContext(patch("orbital.session.log"))
@@ -52,6 +53,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.press.call_args_list, [call("p"), call("p"), call("r"), call("r")])
         self.assertEqual(self.session.stats.recovered, 1)
         self.capture.assert_called_once_with(None, (0, -1))
+        image, bar = self.capture.return_value
+        self.ocr.assert_called_once_with(image, scaled_live=False, bar=bar)
         self.results.append.assert_called_once()
         self.assertEqual(self.results.append.call_args.args[1], 68)
         self.step(30, EMPTY)
@@ -89,7 +92,7 @@ class SessionTests(unittest.TestCase):
             self.step(110, LIVE)
             self.step(111, LIVE)
         self.capture.assert_not_called()
-        self.ocr.assert_called_once_with(image, scaled_live=False)
+        self.ocr.assert_called_once_with(image, scaled_live=False, bar=bar)
         self.results.append.assert_called_once()
         self.assertEqual(self.results.append.call_args.args[1:], (68, 100, "Timeout"))
         self.assertEqual(self.results.append.call_args.kwargs["floor"], 1340)

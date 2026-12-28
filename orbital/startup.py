@@ -147,11 +147,11 @@ def check():
             else:
                 log.info("[OK] Floor %d", floor)
         if config.ENABLE_ENEMY_HP_LOGGING:
-            image = view.enemy
+            image, bar = view.enemy, view.enemy_bar
             if image is None:
-                image = hud.capture_enemy_percentage(capture, view.match.offset if view.match else (0, 0))
+                image, bar = hud.capture_enemy_bar(capture, view.match.offset if view.match else (0, 0))
             hp = ocr.read_enemy_percentage(
-                image, scaled_live=view.enemy is not None and getattr(capture, "scaled", False)
+                image, scaled_live=view.enemy is not None and getattr(capture, "scaled", False), bar=bar,
             )
             if hp is None:
                 log.warning("Enemy HP unreadable. Retry with both bars visible.")

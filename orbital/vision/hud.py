@@ -93,7 +93,7 @@ def encode_enemy_portraits(pixels):
 
 
 def capture_enemy_bar(sct, offset=(0, 0)):
-    """Take one paused capture. The OCR input and debug bar share a frame."""
+    """Capture digits and red fill together, independently of debug logging."""
     left, top, right, bottom = BAR_BOX
     x = REFERENCE_SIZE[0] - right
     box = (x, top, REFERENCE_SIZE[0] - left, bottom)
@@ -230,10 +230,15 @@ def observe(sct, region, template, after_defeat=False, *, debug_hp=False) -> Obs
     if match is None:
         scene = Scene.BATTLE if _playing(pixels, gray, scaled) else Scene.UNKNOWN
         enemy = live_enemy(strip, scaled)
-        # Keep only the enemy side of the existing capture for a possible timeout.
+        # Timeouts use the same frame for digits and fill. With debug off,
+        # retain just five scanlines and defer all color checks until a loss.
         bar = None
-        if debug_hp and enemy is not None:
-            bar = cv2.cvtColor(strip[:, -PLAYER_WIDTH:], cv2.COLOR_BGRA2BGR)
+        if enemy is not None:
+            if debug_hp:
+                bar = cv2.cvtColor(strip[:, -PLAYER_WIDTH:], cv2.COLOR_BGRA2BGR)
+            else:
+                middle = strip.shape[0] // 2
+                bar = strip[middle - 2:middle + 3, -PLAYER_WIDTH:, :3].copy()
         return Observation(scene, signature=signature, enemy=enemy, enemy_bar=bar, timer=timer)
 
     y = BAR_SEARCH_MARGIN + match.offset[1]

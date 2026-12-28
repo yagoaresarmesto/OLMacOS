@@ -88,7 +88,7 @@ class Session:
         hp = None
         if self.results is not None and image is not None:
             try:
-                hp = ocr.read_enemy_percentage(image, scaled_live=scaled_live)
+                hp = ocr.read_enemy_percentage(image, scaled_live=scaled_live, bar=bar)
             except Exception as exc:
                 ocr.configure_ocr.cache_clear()
                 self.stats.errors += 1
@@ -267,10 +267,7 @@ class Session:
         image = bar = None
         if action == Action.RETRY and self.pending_at and self.results is not None:
             try:
-                if self.debug_hp:
-                    image, bar = hud.capture_enemy_bar(sct, view.match.offset)
-                else:
-                    image = hud.capture_enemy_percentage(sct, view.match.offset)
+                image, bar = hud.capture_enemy_bar(sct, view.match.offset)
             except CalibrationPending:
                 raise
             except Exception as exc:

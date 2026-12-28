@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+- Check enemy HP against the red fill before recording it. Recheck a
+  contradictory reading such as 30% on a nearly full bar with debug on or off.
 - Remove Preset from both Excel sheets. Older reports still import with
   their remaining time and enemy portraits intact.
-
 - Optionally embed an enemy lineup with individual HP bars in each Excel
   attempt when the player reaches 0% HP. Images follow the attempt ID.
 - Save filtered Unity messages at every log level in a compressed, local
