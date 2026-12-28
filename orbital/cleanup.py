@@ -41,7 +41,9 @@ def generated(root):
     for folder in tracker.iterdir():
         if not SESSION.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
             continue
-        yield from scan(folder, re.compile(r"session\.json(?:\.tmp)?|(?:attempts|events)\.jsonl|save\.request"), TRACKER)
+        yield from scan(folder, re.compile(
+            r"session\.json(?:\.tmp)?|(?:attempts|events)\.jsonl|unity\.jsonl\.gz|save\.request"
+        ), TRACKER)
         incidents = folder / "incidents"
         if incidents.is_symlink() or not incidents.is_dir():
             continue

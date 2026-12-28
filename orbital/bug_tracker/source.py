@@ -82,7 +82,7 @@ def identify():
 
 
 class Stream:
-    def __init__(self, target):
+    def __init__(self, target, *, start_us=None, resume_us=None):
         self.target = target
         version = target.shell(f"dumpsys package {config.GAME_PACKAGE} | grep -m1 'versionName='")
         self.version = version.split("=", 1)[-1] if re.fullmatch(r"versionName=[\d.]{1,24}", version) else None
@@ -91,12 +91,18 @@ class Stream:
         after = time.time_ns()
         if not re.fullmatch(r"\d{10}\.\d{9}", stamp):
             raise Unavailable("guest_time_unavailable")
-        self.since_us = int(stamp.replace(".", "")) // 1000
-        self.offset_us = (before + after) // 2000 - self.since_us
+        guest_now = int(stamp.replace(".", "")) // 1000
+        self.offset_us = (before + after) // 2000 - guest_now
         self.uncertainty_us = (after - before) // 2000
+        # Include messages produced while resolving MuMu, PID and clock offset.
+        self.since_us = guest_now if start_us is None else min(guest_now, start_us - self.offset_us)
+        if resume_us is not None and self.since_us <= resume_us <= guest_now:
+            self.since_us = resume_us
+        seconds, micros = divmod(self.since_us, 1_000_000)
         cmd = shlex.join([
             "logcat", "-b", "main", f"--pid={target.pid}", f"--uid={target.uid}",
-            "-v", "threadtime,epoch,usec", "-T", stamp[:-3], "Unity:V", "AndroidRuntime:E", "*:S",
+            "-v", "threadtime,epoch,usec", "-T", f"{seconds}.{micros:06d}",
+            "Unity:V", "AndroidRuntime:E", "*:S",
         ])
         self.buffer = b""
         self.process = subprocess.Popen(

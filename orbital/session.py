@@ -26,9 +26,11 @@ log = logging.getLogger("orbital")
 
 
 class Session:
-    def __init__(self, results, now, *, device=None, debug_hp=False):
+    def __init__(self, results, now, *, device=None, debug_hp=False, enemy_portraits=False):
         self.results = results
         self.debug_hp = debug_hp and results is not None
+        self.enemy_portraits = enemy_portraits and results is not None
+        self.pending_portraits = None
         self.device = device
         self.tracker = None
         self._tracked_scene = None
@@ -110,10 +112,16 @@ class Session:
             except Exception as exc:
                 floor = None
                 log.warning("Floor unavailable for report: %s", exc)
+            portraits = None
+            if self.pending_portraits is not None:
+                try:
+                    portraits = hud.encode_enemy_portraits(self.pending_portraits)
+                except Exception as exc:
+                    log.warning("Enemy portraits could not be encoded: %s", exc)
             debug = HPDebug(image, bar) if self.debug_hp else None
             number = self.results.append(
                 self.pending_at, hp, self.stats.last_attempt, result, floor=floor, debug=debug,
-                remaining_seconds=seconds,
+                remaining_seconds=seconds, portraits=portraits,
             )
             if hp is not None:
                 self.stats.reads += 1
@@ -135,6 +143,7 @@ class Session:
                        retry_count=self.battle.retries)
         self.pending_at = None
         self.pending_timer = None
+        self.pending_portraits = None
 
     def incident(self, pid, now):
         if now >= self.next_diagnostic:
@@ -157,15 +166,23 @@ class Session:
         if view.signature != self.signature:
             self.signature = view.signature
             self.last_change = now
-        if view.match and not self.battle.defeated:
+        first_zero = view.match is not None and not self.battle.defeated
+        action = self.battle.observe(view.scene, now)
+        if first_zero:
             self.pending_at = datetime.now()
             # Keep the first 0% frame even if pause or retry takes several tries.
             self.pending_timer = view.timer.copy() if view.timer is not None else None
             self.next_watchdog = now + WATCHDOG_INTERVAL
             log.info("0%% HP detected (match %.4f, offset %s)", *view.match)
             self.track("player_zero_hp")
+            if self.enemy_portraits:
+                try:
+                    self.pending_portraits = hud.capture_enemy_portraits(sct, view.match.offset)
+                except (macos.FailSafeException, CalibrationPending):
+                    raise
+                except Exception as exc:
+                    log.warning("Enemy portraits unavailable: %s", exc)
 
-        action = self.battle.observe(view.scene, now)
         if action == Action.RESUMED:
             self.record()  # No readable pause if a battle resumed independently.
             self.floor_return.reset()
@@ -287,7 +304,8 @@ class Session:
 
     def maintain(self, now):
         if self.results is not None:
-            self.results.service(now)
+            between_attempts = self.battle.defeated and self.pending_at is None
+            self.results.service(now, defer_export=self.enemy_portraits and not between_attempts)
         if PERFORMANCE_LOG_INTERVAL > 0 and now >= self.next_report:
             self.stats.report(now, self.status, self.results)
             self.next_report = now + PERFORMANCE_LOG_INTERVAL

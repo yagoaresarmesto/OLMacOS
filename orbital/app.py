@@ -13,6 +13,7 @@ from config import (
     DEBUG_HP,
     ENABLE_ENEMY_HP_LOGGING,
     ENABLE_FLOOR_RECOVERY,
+    EXCEL_ENEMY_PORTRAITS,
     POST_RETRY_DELAY,
     SEARCH_INTERVAL,
     START_DELAY,
@@ -154,7 +155,8 @@ def run_macro() -> None:
         startup.environment()
         template = load_template()
         results = ResultsLogger() if ENABLE_ENEMY_HP_LOGGING else None
-        session = Session(results, time.monotonic(), device=device, debug_hp=DEBUG_HP)
+        session = Session(results, time.monotonic(), device=device, debug_hp=DEBUG_HP,
+                          enemy_portraits=EXCEL_ENEMY_PORTRAITS)
         try:
             if BUG_TRACKER:
                 try:
@@ -175,6 +177,8 @@ def run_macro() -> None:
                 log.info("HP debug enabled. Saving enemy bars in data/debug_hp/")
             elif DEBUG_HP:
                 log.warning("HP debug requires ENABLE_ENEMY_HP_LOGGING = true.")
+            if session.enemy_portraits:
+                log.info("Excel enemy portraits enabled at 0% player HP.")
             time.sleep(START_DELAY)
             monitor(session, template)
         except KeyboardInterrupt:

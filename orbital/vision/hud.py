@@ -11,6 +11,8 @@ from config import (
     CONF_HP,
     CONF_ZERO,
     ENEMY_PERCENT_BOX,
+    ENEMY_PORTRAITS_BOX,
+    ENEMY_PORTRAITS_SIZE,
     PAUSE_BUTTONS_BOX,
     REFERENCE_SIZE,
     ZERO_DIGIT_BOX,
@@ -64,6 +66,30 @@ def get_capture_region(sct, include_enemy=True, *, include_timer=False):
 
 def capture_enemy_percentage(sct, offset=(0, 0)):
     return cv2.cvtColor(grab_box(sct, ENEMY_PERCENT_BOX, offset), cv2.COLOR_BGRA2BGR)
+
+
+def capture_enemy_portraits(sct, offset):
+    """Keep only the enemy lineup from the first observed defeat, before Pause."""
+    pixels = grab_box(sct, ENEMY_PORTRAITS_BOX, offset)
+    left, top, right, bottom = ENEMY_PORTRAITS_BOX
+    if pixels.shape[:2] != (bottom - top, right - left):
+        raise ValueError("Incomplete portrait strip")
+    return cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
+
+
+def encode_enemy_portraits(pixels):
+    """Compress once when recording the result, outside the pause/retry path."""
+    thumb = cv2.resize(pixels, ENEMY_PORTRAITS_SIZE, interpolation=cv2.INTER_AREA)
+    if np.ptp(thumb[:, :, 1]) < 8:
+        raise ValueError("Blank portrait strip")
+    # Keep color detail in the thin HP bars.
+    ok, jpeg = cv2.imencode(".jpg", thumb, [
+        cv2.IMWRITE_JPEG_QUALITY, 86,
+        cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+    ])
+    if not ok:
+        raise ValueError("JPEG encoding failed")
+    return jpeg.tobytes()
 
 
 def capture_enemy_bar(sct, offset=(0, 0)):

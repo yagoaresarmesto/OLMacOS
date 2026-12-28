@@ -24,8 +24,8 @@ The default Android package is `com.kakaogames.gdtskr`.
 The first normal start creates `config.toml` from `config.example.toml`.
 You can copy it yourself before the first start. Edit only `config.toml`
 and restart to apply changes. A partial file inherits all other defaults.
-For example, to label a session with the team you selected in the game,
-set `PRESET = "Team A"`. An empty label leaves the column blank.
+The optional `PRESET` label is kept in SQLite and the startup log only.
+Excel reports omit it from both sheets.
 
 Each launch checks screen access, patterns, input mode and OCR. The
 normal connection and calibration steps check the game and window.
@@ -206,7 +206,7 @@ in `data/results.pre-sqlite.xlsx`.
 If the original cannot be imported, it is left intact and new results go
 to a separate `results.recovered.xlsx` report.
 
-**Attempts** adds the observed floor, optional preset and session start.
+**Attempts** includes the observed floor and session start.
 Floor reporting reuses the badge already sampled during recovery tracking.
 After a loss it reuses a reading when only the background or edge
 brightness changed slightly. New lettering triggers another OCR pass.
@@ -214,7 +214,7 @@ The floor stays blank if the badge is missing or unreadable, including
 very short attempts and runs with floor recovery disabled. These reporting
 values never select a floor or authorize input.
 
-**Time remaining (s)** in column I of **Attempts** shows the same whole
+**Time remaining (s)** in column H of **Attempts** shows the same whole
 seconds as the game clock. A normal loss uses
 the first frame with 0% player HP and falls back to the paused clock.
 If the game goes straight to the map, the macro can use the last visible
@@ -224,8 +224,23 @@ recorded time stay blank. The clock comes from the same capture as the HP
 bars and is read only when recording a loss. It never controls input.
 SQLite stores whole seconds in `remaining_seconds`.
 
+To include the enemy lineup in the **Attempts** sheet, set
+`EXCEL_ENEMY_PORTRAITS = true` in `config.toml`, keep HP logging enabled
+and restart. At the first detection of 0% player HP, the macro captures
+the row of enemy portraits and individual HP bars once, before requesting
+Pause. It uses the calibrated game area. It adds no polling or OCR.
+After the first successful capture, column I shows the thumbnails.
+The attempt number, date and enemy HP stay visible when scrolling right.
+A timeout or map return without a detected 0% leaves the picture blank.
+
+SQLite stores each 424 × 56 JPEG with its attempt ID. The image is
+embedded in the report, so the Excel file can be shared on its own.
+Turning the option off stops new captures and keeps previous pictures.
+This setting defaults to off and works independently of `DEBUG_HP` and
+the Unity tracker.
+
 **Sessions** lists runs with recorded attempts, newest first. It shows
-the last attempt time, preset, attempt and timeout counts, best and average
+the last attempt time, attempt and timeout counts, best and average
 enemy HP among readable attempts, and the share with a valid HP reading.
 Legacy attempts without a session stay on the Attempts sheet.
 
@@ -239,7 +254,9 @@ to rows without a recorded cause.
 
 The report is sorted by remaining HP, lowest first, with unreadable entries
 last. It is refreshed every 10 minutes when dirty and on normal exit.
-Keep it closed during use. A failed export is retried after one minute.
+With portraits enabled, periodic exports can wait up to 90 extra seconds
+for a gap between attempts. SQLite still commits each result immediately.
+Keep the workbook closed during use. A failed export is retried after one minute.
 If SQLite is unavailable, up to 256 unsaved attempts are held in memory
 and retried every 30 seconds. Queued rows can be lost on termination.
 Committed rows survive a forced stop even when Excel is behind.
@@ -299,8 +316,9 @@ It never changes the retry strategy, pauses the macro or records video.
 
 The worker uses the running MuMu instance selected by `MUMU_DEVICE_INDEX`
 and an existing local ADB connection. It checks the package, process and
-Android user ID before following fresh Unity and AndroidRuntime messages
-for Guardian Tales KR or Global. It retries if the device or process changes.
+Android user ID before following the game's Unity messages at every level
+and AndroidRuntime errors for Guardian Tales KR or Global. It retries if
+the device or process changes.
 An ambiguous device, missing logs or disconnected ADB leaves the macro
 running. The tracker records observation gaps. It never clears Android logs.
 
@@ -319,6 +337,35 @@ the state changes to `silent`. An unavailable stream is retried in the
 background. A production client may omit exceptions or stack frames.
 Silence cannot rule out a bug.
 
+#### Reviewing a full session
+
+Each enabled session has a local `logs/bug_tracker/<session>/unity.jsonl.gz`.
+It contains one JSON record per received Unity line, including verbose,
+debug, informational and warning messages, even when no incident occurs.
+The reader requests messages from the start of this session, including the
+time spent connecting. After a disconnect it tries to resume from the last
+device timestamp for the same process. Android's finite log buffer, a silent
+client or a process restart can still leave gaps.
+
+The worker filters sensitive text in memory before compression. Recognized
+credentials, account identifiers, URLs, network addresses, emails and local
+paths are replaced with `[redacted]`. A sensitive message can be hidden in
+full while preserving its line number, severity, times and attempt. Filtering
+is heuristic. Treat these files as private and review them before sharing.
+
+Gzip blocks are finished every five seconds, at about 64 KiB of buffered
+text, on an incident and on normal shutdown. Completed blocks remain readable
+if the macro stops unexpectedly. The current unfinished batch may be lost.
+The status command shows the actual compressed size and, after one minute
+with data, an eight-hour projection at the session's average rate. This
+estimate excludes other diagnostics, screenshots and result files.
+
+From the session folder, read the whole stream without extracting it to disk.
+
+```bash
+gzip -dc unity.jsonl.gz | less
+```
+
 Open `logs/bug_tracker/<session>/incidents/<number>/report.md` first.
 Each incident includes a JSON summary and a timeline with up to 60 seconds
 of preceding context (4 MiB ring) and 20 seconds after the last related
@@ -335,8 +382,9 @@ retries describe what the macro observed. They do not measure engine load
 times. Log lines include device time in microseconds, estimated Mac time,
 receipt time and a monotonic timestamp. Each connection records its clock
 offset and estimated uncertainty. Stack frames share a trace number within
-that connection. Only technical symbols and selected fields are retained.
-Free-form messages, method arguments, images and audio are excluded.
+that connection. The `unity_line` field links a detected exception or frame
+to the corresponding `line` in the compressed session log. Full messages
+stay out of the incident reports. The tracker captures no images or audio.
 
 `BUG_TRACKER_MAX_MB = 128` sets the total local budget in MiB across sessions.
 When the budget runs out, only the tracker stops. It never deletes earlier

@@ -1,7 +1,9 @@
-"""Parse threadtime/epoch logcat into technical fields only. Never persist free text."""
+"""Validate a logcat line once, then separate the filtered log from trace detection."""
 
 import re
 from collections import OrderedDict
+
+from orbital.bug_tracker.unity import Filter
 
 HEADER = re.compile(
     r"^\s*(\d{10})\.(\d{6})\s+(\d+)\s+(\d+)\s+([VDIWEFA])\s+(Unity|AndroidRuntime)\s*:\s*(.*)"
@@ -22,7 +24,7 @@ RELATED = ("Unity.VisualScripting.", "CharacterTool.", "GraphAssetManager", "Gra
 class Traces:
     """A different thread's frames cannot complete another thread's exception."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, *, replay=None):
         self.pid = stream.target.pid
         self.since = stream.since_us
         self.offset = stream.offset_us
@@ -31,8 +33,11 @@ class Traces:
         self.last_unity_ns = None
         self.messages = 0
         self.thread_ids = {}
+        self.filter = Filter()
+        self.cursor = replay
+        self.skip = replay[1] if replay else 0
 
-    def parse(self, line, received_ns):
+    def parse(self, line, received_ns, save_unity=None):
         match = HEADER.match(line)
         if not match:
             return None
@@ -40,9 +45,27 @@ class Traces:
         source = int(sec) * 1_000_000 + int(us)
         if int(pid) != self.pid or source < self.since:
             return None
+        # logcat -T includes the requested microsecond. Several real entries
+        # can have that timestamp, including identical lines from the same thread.
+        if self.cursor and source == self.cursor[0]:
+            if self.skip:
+                self.skip -= 1
+                return None
+            self.cursor = source, self.cursor[1] + 1
+        else:
+            self.cursor = source, 1
+            self.skip = 0
+        if len(self.thread_ids) >= 256 and tid not in self.thread_ids:
+            self.thread_ids.clear()
+            self.filter = Filter()
+        thread = self.thread_ids.setdefault(tid, len(self.thread_ids) + 1)
+        number = None
         if tag == "Unity":
             self.last_unity_ns = received_ns
             self.messages += 1
+            if save_unity is not None:
+                number = save_unity(dict(android_us=source, estimated_host_us=source + self.offset,
+                                         level=level, thread=thread, message=self.filter.clean(body, thread)))
 
         key = (tag, tid)
         exc = EXCEPTION.match(body)
@@ -76,8 +99,8 @@ class Traces:
                 if current[4] == 3:
                     entry["signature_us"] = current[1]
 
-        if len(self.thread_ids) >= 256 and tid not in self.thread_ids:
-            self.thread_ids.clear()
-        entry.update(tag=tag, level=level, thread=self.thread_ids.setdefault(tid, len(self.thread_ids) + 1),
+        entry.update(tag=tag, level=level, thread=thread,
                      android_us=source, estimated_host_us=source + self.offset)
+        if number is not None:
+            entry["unity_line"] = number
         return entry

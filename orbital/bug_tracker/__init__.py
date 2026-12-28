@@ -25,6 +25,12 @@ def control(save=False, root=config.BUG_TRACKER_DIR):
         os.kill(status["owner"], 0)  # Test process existence without delivering a signal.
         path = root / status["session"]
         print(f"Unity {status['stream']} | attempt {status['current_attempt']} | {status['counts']}\n{path}")
+        info = status.get("unity_archive")
+        if info:
+            estimate = info["estimated_bytes_8h"]
+            projection = f"{estimate / 1024**2:.2f} MiB" if estimate is not None else "waiting for data"
+            print(f"{info['file']} | {info['saved_lines']} lines | {info['bytes'] / 1024:.1f} KiB "
+                  f"| 8h at this rate: {projection}")
         if save:
             request = path / "save.request"
             request.touch(mode=0o600)
@@ -49,10 +55,12 @@ class Tracker:
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.run, name="OrbitalLogTracker", daemon=True)
         self.stream = self.traces = self.last_target = None
+        self.disconnected_us = None
         self.check_at = self.save_at = 0
         self.delay = 2
 
     def start(self):
+        self.started = timestamp()
         self.thread.start()
         return self
 
@@ -98,12 +106,20 @@ class Tracker:
                 if self.stream and target != self.last_target:
                     raise source.Unavailable("process_changed")
                 if not self.stream and not self.stop.is_set():
-                    self.stream = source.Stream(target)
-                    self.traces = Traces(self.stream)
+                    same_process = self.last_target == target
+                    replay = self.traces.cursor if same_process else None
+                    start_us = archive.session["utc_us"]
+                    if self.last_target and not same_process and self.disconnected_us:
+                        # A restarted game can reuse the previous process ID.
+                        start_us = max(start_us, self.disconnected_us)
+                    self.stream = source.Stream(target, start_us=start_us,
+                                                resume_us=replay[0] if replay else None)
+                    self.traces = Traces(self.stream, replay=replay)
                     archive.stream = "waiting_for_unity"
                     archive.push(dict(kind="connected", **timestamp(), game_version=self.stream.version,
                                       process_changed=self.last_target not in (None, target),
-                                      offset_us=self.stream.offset_us, uncertainty_us=self.stream.uncertainty_us))
+                                      offset_us=self.stream.offset_us, uncertainty_us=self.stream.uncertainty_us,
+                                      since_android_us=self.stream.since_us))
                     self.last_target = target
                     self.save_at = 0
                     log.info("Bug tracker | logcat attached. Waiting for new Unity messages.")
@@ -116,6 +132,7 @@ class Tracker:
             self.disconnect()
             if archive.stream != "unavailable":
                 archive.stream = "unavailable"
+                self.disconnected_us = time.time_ns() // 1000
                 archive.push(dict(kind="disconnected", reason=reason, **timestamp()))
                 archive.expire(time.monotonic_ns(), "connection_lost")
                 self.save_at = 0
@@ -123,18 +140,24 @@ class Tracker:
             self.check_at = time.monotonic() + self.delay
             self.delay = min(60, self.delay * 2)
             return
-        # Macro actions may have arrived while waiting for the next chunk.
-        self.drain()
-        received = timestamp()
         if lines or self.check_at - time.monotonic() < 12:
             self.delay = 2
+        self.consume(lines)
+
+    def consume(self, lines):
+        # Macro actions may have arrived while waiting for the next chunk.
+        self.drain()
+        archive = self.archive
+        received = timestamp()
         entries = []
-        prior_messages = self.traces.messages
+
+        def save_unity(line):
+            return archive.save_unity(line, received)
+
         for line in lines:
-            entry = self.traces.parse(line, received["mono_ns"])
+            entry = self.traces.parse(line, received["mono_ns"], save_unity)
             if entry:
                 entries.append(entry)
-        archive.counts["unity_lines"] += self.traces.messages - prior_messages
         last = self.traces.last_unity_ns
         if last:
             state = "receiving" if received["mono_ns"] - last < 30_000_000_000 else "silent"
@@ -149,7 +172,7 @@ class Tracker:
         archive = None
         state = "stopped"
         try:
-            archive = self.archive = Archive(self.root, self.limit_mb)
+            archive = self.archive = Archive(self.root, self.limit_mb, start=getattr(self, "started", None))
             archive.push(dict(kind="session_start", **timestamp()))
             archive.snapshot()
             self.save_at = time.monotonic() + 5
@@ -166,6 +189,16 @@ class Tracker:
                     archive.snapshot()
                     self.save_at = time.monotonic() + 5
                 self.poll()
+            # Finish data already waiting in the pipe without holding up shutdown.
+            if self.stream:
+                for _ in range(8):
+                    try:
+                        lines = self.stream.read(0)
+                    except (OSError, source.Unavailable):
+                        break
+                    if not lines:
+                        break
+                    self.consume(lines)
             self.drain()
             archive.push(dict(kind="session_stop", **timestamp()))
         except Exception as exc:

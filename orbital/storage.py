@@ -14,17 +14,37 @@ from orbital.battle import Result
 log = logging.getLogger("orbital")
 COLUMNS = "id, detected_at, hp, result, floor, preset, session_start, remaining_seconds"
 INSERT = f"INSERT INTO attempts ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-REPORT_ROWS = f"SELECT {COLUMNS} FROM attempts ORDER BY hp IS NULL, hp, id"
+REPORT_ROWS = """
+    SELECT id, detected_at, hp, result, floor, session_start, remaining_seconds
+    FROM attempts ORDER BY hp IS NULL, hp, id
+"""
 SESSION_ROWS = """
-    SELECT session_start, MAX(detected_at), preset, COUNT(*), SUM(result='Timeout'),
+    SELECT session_start, MAX(detected_at), COUNT(*), SUM(result='Timeout'),
            MIN(hp), AVG(hp), COUNT(hp) * 100.0 / COUNT(*)
     FROM attempts WHERE session_start IS NOT NULL
-    GROUP BY session_start, preset ORDER BY session_start DESC
+    GROUP BY session_start ORDER BY session_start DESC
 """
+
+
+def _save_portraits(db, number, jpeg):
+    # Optional side table keeps photos out of the sorted result and summary queries.
+    db.execute("""CREATE TABLE IF NOT EXISTS enemy_portraits (
+        attempt_id INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+        jpeg BLOB NOT NULL
+    )""")
+    db.execute("INSERT INTO enemy_portraits VALUES (?, ?)", (number, jpeg))
+
+
+def _portrait_ids(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enemy_portraits'").fetchone():
+        return set()
+    return {row[0] for row in db.execute("SELECT attempt_id FROM enemy_portraits")}
 
 
 def _import_excel(db, path):
     db.executemany(INSERT, excel.import_rows(path))
+    for number, jpeg in excel.import_portraits(path):
+        _save_portraits(db, number, jpeg)
     backup = path.with_suffix(".pre-sqlite.xlsx")
     if not backup.exists():
         shutil.copy2(path, backup)
@@ -33,6 +53,7 @@ def _import_excel(db, path):
 def _connect(database, report):
     db = sqlite3.connect(database, timeout=0.25)
     try:
+        db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version in (0, 1, 2, 3):
             with db:
@@ -92,12 +113,12 @@ class ResultsLogger:
         self.closed = False
 
     def append(self, detected_at, percentage, now, result=Result.UNKNOWN, *, floor=None, debug=None,
-               remaining_seconds=None):
+               remaining_seconds=None, portraits=None):
         if len(self.pending) == self.pending.maxlen:
             log.error("Database queue full. Oldest unsaved attempt will be lost.")
         row = (None, detected_at.isoformat(), percentage, result, floor, self.preset,
                self.session_start, remaining_seconds)
-        self.pending.append((row, debug))
+        self.pending.append((row, debug, portraits))
         return self.flush(now)
 
     def flush(self, now, force=False):
@@ -118,8 +139,15 @@ class ResultsLogger:
 
             screenshots = []
             with self.db:
-                for row, debug in self.pending:
+                for row, debug, portraits in self.pending:
                     cursor = self.db.execute(INSERT, row)
+                    if portraits is not None:
+                        try:
+                            _save_portraits(self.db, cursor.lastrowid, portraits)
+                        except sqlite3.Error as exc:
+                            if not self.db.in_transaction:
+                                raise  # SQLite rolled back the attempt too.
+                            log.warning("Attempt %d missing enemy portraits: %s", cursor.lastrowid, exc)
                     if debug is not None:
                         screenshots.append((debug, cursor.lastrowid, row))
             self.pending.clear()
@@ -143,13 +171,22 @@ class ResultsLogger:
                 log.warning("Attempt %d saved without HP screenshot: %s", number, exc)
         return cursor.lastrowid
 
-    def service(self, now, force=False):
+    def _read_portraits(self, number):
+        return self.db.execute(
+            "SELECT jpeg FROM enemy_portraits WHERE attempt_id=?", (number,)
+        ).fetchone()[0]
+
+    def service(self, now, force=False, *, defer_export=False):
         if self.db is None or self.pending:
             self.flush(now, force)
         if self.db is None or not self.dirty or (not force and now < self.export_at):
             return
+        # Prefer the retry delay for heavier reports. Still export if combat stalls.
+        if not force and defer_export and now < self.export_at + min(90, EXPORT_INTERVAL):
+            return
         try:
-            excel.export(self.report, self.db.execute(REPORT_ROWS), self.db.execute(SESSION_ROWS))
+            excel.export(self.report, self.db.execute(REPORT_ROWS), self.db.execute(SESSION_ROWS),
+                         portrait_ids=_portrait_ids(self.db), read_portraits=self._read_portraits)
         except Exception:
             self.failures += 1
             self.export_at = now + 60

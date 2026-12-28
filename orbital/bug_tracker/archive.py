@@ -12,6 +12,7 @@ from uuid import uuid4
 import config
 from orbital import __version__
 from orbital.bug_tracker.source import PACKAGES
+from orbital.bug_tracker.unity import UnityLog
 
 log = logging.getLogger("orbital")
 PRE_SECONDS = 60
@@ -63,7 +64,8 @@ def recover_interrupted(root):
 
 
 class Archive:
-    def __init__(self, root, limit_mb):
+    def __init__(self, root, limit_mb, *, start=None):
+        start = start or timestamp()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.root = root
         # Reserve space for session/status snapshots and finalization.
@@ -72,7 +74,6 @@ class Archive:
         )
         self.reserve(0)
         recover_interrupted(root)
-        start = timestamp()
         self.id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
         self.path = root / self.id
         self.path.mkdir(mode=0o700)
@@ -94,6 +95,7 @@ class Archive:
         self.incident = None
         self.timeline = None
         self.intervals = deque(maxlen=4096)
+        self.unity = UnityLog(self.path, self.reserve)
         self.events = (self.path / "events.jsonl").open("xb")
         try:
             self.attempts = (self.path / "attempts.jsonl").open("xb")
@@ -109,16 +111,25 @@ class Archive:
     def snapshot(self, state="running"):
         self.events.flush()
         self.attempts.flush()
+        if state != "failed":
+            self.unity.flush()
         if self.incident:
             self.report("collecting")
         status = dict(self.session, state=state, game_version=self.version, stream=self.stream,
                       updated_us=time.time_ns() // 1000, counts=self.counts,
                       current_attempt=self.attempt, scene=self.scene,
                       elapsed_s=round((time.monotonic_ns() - self.session["mono_ns"]) / 1e9, 3))
+        status["unity_archive"] = self.unity.stats(status["elapsed_s"])
         atomic(self.path / "session.json", encode(status))
         if state == "running":
             status["owner"] = os.getpid()
         atomic(self.root / "active.json", encode(status))
+
+    def save_unity(self, line, received):
+        self.counts["unity_lines"] += 1
+        line.update(received, line=self.counts["unity_lines"], attempt=self.attempt, connection=self.connection)
+        self.unity.append(line)
+        return line["line"]
 
     def push(self, item):
         now = item["mono_ns"]
@@ -245,6 +256,7 @@ class Archive:
             details["last_android_us"] = stamp
             details["signatures"] += 1
         if item is details["trigger"] or kind == "manual" or (stamp is not None and details["signatures"] == 1):
+            self.unity.flush()
             self.events.flush()
             self.report("collecting")
 
@@ -285,7 +297,8 @@ class Archive:
             f"## Before the trigger (up to 12 events)\n\n{context}\n\n"
             "See timeline.jsonl for earlier exceptions, method names and macro actions. "
             "Trace numbers are local to each connection. Attempt numbers are local to this session. "
-            "See attempts.jsonl for saved result IDs. Audio, video and free text are excluded. "
+            "See attempts.jsonl for saved result IDs and the session's unity.jsonl.gz for filtered messages. "
+            "The unity_line field links a trace event to its line in that file. Audio and video are excluded. "
             "Log evidence alone cannot confirm symptoms or their cause. A silent client cannot rule them out.\n"
         )
         atomic(self.directory / "report.md", report.encode())

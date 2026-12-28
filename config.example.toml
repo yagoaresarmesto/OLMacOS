@@ -1,6 +1,6 @@
 # Personal settings. On first launch the macro creates config.toml from this file.
 # Change your local copy and restart the macro. Times are in seconds.
-PRESET = ""  # Optional report label. It never switches teams in the game.
+PRESET = ""  # Optional label for SQLite and the startup log only.
 
 # Emulator
 BACKGROUND_MODE = true
@@ -33,6 +33,7 @@ MENU_CLICK_DELAY = 1.5
 # Results and diagnostics
 ENABLE_ENEMY_HP_LOGGING = true
 DEBUG_HP = false  # Save the enemy bar and OCR crop per attempt in data/debug_hp/.
+EXCEL_ENEMY_PORTRAITS = false  # Embed the enemy lineup at 0% player HP in Attempts.
 EXPORT_INTERVAL = 600
 PERFORMANCE_LOG_INTERVAL = 600
 WATCHDOG_INTERVAL = 180

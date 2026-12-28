@@ -20,6 +20,7 @@ HISTORY = [
 ]
 PROTECTED = [
     "data/results.pre-sqlite.xlsx", "logs/bug_tracker/active.json", SESSION + "/session.json",
+    SESSION + "/unity.jsonl.gz",
     SESSION + "/events.jsonl", SESSION + "/attempts.jsonl", SESSION + "/incidents/0001/timeline.jsonl",
     SESSION + "/incidents/0001/report.md", SESSION + "/incidents/0001/incident.json",
 ]

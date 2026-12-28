@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Remove Preset from both Excel sheets. Older reports still import with
+  their remaining time and enemy portraits intact.
+
+- Optionally embed an enemy lineup with individual HP bars in each Excel
+  attempt when the player reaches 0% HP. Images follow the attempt ID.
+- Save filtered Unity messages at every log level in a compressed, local
+  session file when the tracker is enabled. Show an eight-hour size estimate.
 - Add `--clean` with confirmation, a running-session lock and a separate
   choice for deleting Bug Tracker evidence and original workbook backups.
 - Add an optional local Orbital Lift Bug Tracker with filtered Unity traces,

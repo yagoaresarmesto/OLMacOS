@@ -8,7 +8,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from config import EXPORT_INTERVAL
-from orbital.excel import HEADERS
+from orbital.excel import HEADERS, LEGACY_HEADERS
 from orbital.storage import ResultsLogger
 
 
@@ -44,8 +44,8 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.db.execute("PRAGMA user_version").fetchone()[0], 4)
         store.close()
         rows = self.report()
-        self.assertEqual(rows[1], (18, self.stamp, 0.14, "Read", "Timeout", None, None, store.session_start, None))
-        self.assertEqual(rows[2], (17, self.stamp, None, "Unreadable", "Unknown", None, None, None, None))
+        self.assertEqual(rows[1], (18, self.stamp, 0.14, "Read", "Timeout", None, store.session_start, None))
+        self.assertEqual(rows[2], (17, self.stamp, None, "Unreadable", "Unknown", None, None, None))
 
     def test_v2_history_is_preserved_and_sessions_stay_separate(self):
         old = sqlite3.connect(self.database)
@@ -65,15 +65,20 @@ class StorageTests(unittest.TestCase):
         second.append(self.stamp, 20, 2, "Defeat", floor=1341)
         second.close()
         rows = self.report()
-        self.assertEqual(rows[1], (23, self.stamp, 0.16, "Read", "Timeout", None, None, None, None))
-        self.assertEqual(rows[2][5:], (1341, None, second.session_start, None))
-        self.assertEqual(rows[3][5:], (1340, "=Team A", first.session_start, None))
+        self.assertEqual(rows[1], (23, self.stamp, 0.16, "Read", "Timeout", None, None, None))
+        self.assertEqual(rows[2][5:], (1341, second.session_start, None))
+        self.assertEqual(rows[3][5:], (1340, first.session_start, None))
         book = load_workbook(self.path)
-        self.assertEqual(book.active["G4"].data_type, "s")
+        self.assertEqual(book.active["G4"].value, first.session_start)
+        self.assertEqual(book.active["H1"].value, "Time remaining (s)")
+        self.assertEqual(book["Sessions"].auto_filter.ref, "A1:G3")
+        for sheet in book:
+            self.assertNotIn("Preset", next(sheet.values))
+            self.assertFalse(any("=Team A" in row for row in sheet.values))
         summaries = list(book["Sessions"].values)
         book.close()
         self.assertEqual(len(summaries), 3)
-        self.assertEqual(summaries[2], (first.session_start, self.stamp, "=Team A", 2, 1, 0.4, 0.4, 0.5))
+        self.assertEqual(summaries[2], (first.session_start, self.stamp, 2, 1, 0.4, 0.4, 0.5))
         self.database.unlink()
         self.logger().close()
         self.assertEqual(self.report(), rows)
@@ -85,7 +90,7 @@ class StorageTests(unittest.TestCase):
         book.active.append([12, self.stamp, 0.27, "Read", "Timeout"])
         book.save(self.path)
         self.logger().close()
-        self.assertEqual(self.report()[1], (12, self.stamp, 0.27, "Read", "Timeout", None, None, None, None))
+        self.assertEqual(self.report()[1], (12, self.stamp, 0.27, "Read", "Timeout", None, None, None))
 
     def test_v3_migration_and_excel_round_trip_keep_blank_zero_and_seconds_distinct(self):
         old = sqlite3.connect(self.database)
@@ -103,12 +108,12 @@ class StorageTests(unittest.TestCase):
         store.close()
         rows = self.report()
         self.assertEqual(rows[0][-1], "Time remaining (s)")
-        self.assertEqual(rows[1][5:], (1340, "Team A", None, None))
+        self.assertEqual(rows[1][5:], (1340, None, None))
         self.assertEqual(rows[2][-1], 77)
         self.assertEqual(rows[3][-1], 0)
         book = load_workbook(self.path)
-        self.assertEqual(book.active["I3"].data_type, "n")
-        self.assertFalse(book.active["I3"].is_date)
+        self.assertEqual(book.active["H3"].data_type, "n")
+        self.assertFalse(book.active["H3"].is_date)
         book.close()
         self.database.unlink()
         restored = self.logger()
@@ -122,7 +127,7 @@ class StorageTests(unittest.TestCase):
         book = Workbook()
         sheet = book.active
         sheet.title = "Attempts"
-        sheet.append((*HEADERS[:8], "Time remaining"))
+        sheet.append((*LEGACY_HEADERS[:8], "Time remaining"))
         for number, seconds in enumerate((63, 0), 1):
             sheet.append([number, self.stamp, 0.70, "Read", "Defeat" if seconds else "Timeout",
                           1340, None, None, timedelta(seconds=seconds)])
@@ -134,12 +139,15 @@ class StorageTests(unittest.TestCase):
     def test_eight_column_excel_import_preserves_metadata_with_blank_time(self):
         book = Workbook()
         book.active.title = "Attempts"
-        book.active.append(HEADERS[:8])
+        book.active.append(LEGACY_HEADERS[:8])
         values = (8, self.stamp, 0.81, "Read", "Defeat", 1340, "Team A", self.stamp.isoformat())
         book.active.append(values)
         book.save(self.path)
         self.logger().close()
-        self.assertEqual(self.report()[1], (*values, None))
+        self.assertEqual(self.report()[1], (*values[:6], values[7], None))
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT preset FROM attempts").fetchone(), ("Team A",))
+        db.close()
 
     def test_result_is_filterable_and_independent_of_ocr(self):
         store = self.logger()
@@ -149,7 +157,7 @@ class StorageTests(unittest.TestCase):
         store.close()
         book = load_workbook(self.path)
         self.addCleanup(book.close)
-        self.assertEqual(book.active.auto_filter.ref, "A1:I4")
+        self.assertEqual(book.active.auto_filter.ref, "A1:H4")
         self.assertEqual(book.active["E2"].fill.patternType, "solid")
         self.assertIsNone(book.active["E3"].fill.patternType)
         rows = self.report()
